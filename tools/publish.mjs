@@ -71,18 +71,6 @@ const PLATFORMS = [
     sourceDir: MAC_DIST,
     types: ['dmg', 'zip'],
   },
-  {
-    id: 'mac-intel',
-    platform: 'macOS',
-    name: 'Intel',
-    arch: 'x86_64',
-    min: 'macOS 13 Ventura 或更高',
-    recommended: false,
-    sourceStem: (version) => `TokenPeek-${version}-Intel`,
-    releaseStem: (version) => `TokenPeek-${version}-Intel`,
-    sourceDir: MAC_DIST,
-    types: ['dmg', 'zip'],
-  },
 ];
 
 function findExisting(data, id) {
