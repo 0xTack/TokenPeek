@@ -151,14 +151,12 @@ OpenAI 等其他厂商走「本地来源」：可以配置一条脚本命令，�
 
 ```bash
 ./package.sh              # Apple Silicon（arm64，macOS 14+）
-./package-intel13.sh      # Intel（x86_64，macOS 13+）
 cd windows && ./build-windows.sh   # Windows 11 x64
 ```
 
 产物：
 
 - `dist/TokenPeek-1.5-AppleSilicon.dmg` / `.zip`
-- `dist/TokenPeek-1.5-Intel.dmg` / `.zip`
 - `windows/dist/DeepSeekDashboard-1.3-Windows-x64.zip`
 
 macOS 两个版本也会自动复制到桌面。

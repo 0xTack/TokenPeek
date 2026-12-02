@@ -1,63 +1,47 @@
 window.DEEPSEEK_RELEASE = {
-  "version": "1.10",
-  "date": "2026-11-06",
+  "version": "1.11",
+  "date": "2026-12-02",
   "versions": {
-    "mac": "1.10"
+    "mac": "1.11"
   },
-  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.10/",
+  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.11/",
   "downloads": [
     {
       "id": "mac-arm64",
       "platform": "macOS",
       "name": "Apple Silicon",
       "arch": "arm64",
-      "version": "1.10",
+      "version": "1.11",
       "min": "macOS 14 Sonoma 或更高",
       "recommended": true,
       "files": [
         {
           "type": "dmg",
           "label": "下载 .dmg",
-          "file": "TokenPeek-1.10-AppleSilicon.dmg",
-          "size": "5.9 MB",
-          "sha256": "c091e73abe8163ac702291b1d544562e01e8a8231bd92d0061f36d1def8e810b"
-        },
-        {
-          "type": "zip",
-          "label": "下载 .zip",
-          "file": "TokenPeek-1.10-AppleSilicon.zip",
-          "size": "5.5 MB",
-          "sha256": "cbf02b2d85ebaaab05abdf1c6e5d96681f31d3a55edf928a6554fb2191c8ba3c"
-        }
-      ]
-    },
-    {
-      "id": "mac-intel",
-      "platform": "macOS",
-      "name": "Intel",
-      "arch": "x86_64",
-      "version": "1.10",
-      "min": "macOS 13 Ventura 或更高",
-      "recommended": false,
-      "files": [
-        {
-          "type": "dmg",
-          "label": "下载 .dmg",
-          "file": "TokenPeek-1.10-Intel.dmg",
+          "file": "TokenPeek-1.11-AppleSilicon.dmg",
           "size": "6.0 MB",
-          "sha256": "fb63de3fb3ba34c111136b994c9dbcfb9066eb291e945e110b5165326d7fc1ac"
+          "sha256": "310872fc8a10d363a8dbf610f745beac5578e3b95cd6fd6225495edc46e52185"
         },
         {
           "type": "zip",
           "label": "下载 .zip",
-          "file": "TokenPeek-1.10-Intel.zip",
+          "file": "TokenPeek-1.11-AppleSilicon.zip",
           "size": "5.6 MB",
-          "sha256": "11c508abf48144434aee3c2f87f6ae1541ae8eb487759cf1673b6c569edfc3a9"
+          "sha256": "c6e0af61603a92479bd0262b376165b4e17119030f66c9786b9f0632bc0b2f87"
         }
       ]
     }
   ],
   "history": [
+    {
+      "version": "1.11",
+      "date": "2026-12-02",
+      "notes": [
+        "面板宽度改为 320，金额右对齐",
+        "订阅支持一键删除，额度每 5 分钟自动刷新，失败会标注「未刷新」",
+        "用量接口换新地址，旧配置自动迁移，错误提示写清原因"
+      ]
+    },
     {
       "version": "1.10",
       "date": "2026-11-06",
