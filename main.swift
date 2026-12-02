@@ -192,6 +192,12 @@ struct ThemedRoot<Content: View>: View {
 
 enum Theme {
     static let accent = Color(red: 0.56, green: 0.66, blue: 1.0)
+
+    // 面板里用的低饱和状态色，避免在毛玻璃上过亮
+    static let calmGreen = Color(red: 0.22, green: 0.68, blue: 0.43)
+    static let calmOrange = Color(red: 0.90, green: 0.60, blue: 0.24)
+    static let calmRed = Color(red: 0.88, green: 0.33, blue: 0.32)
+    static let calmBlue = Color(red: 0.26, green: 0.45, blue: 0.88)
 }
 
 enum AppIconChoice: String, CaseIterable {
@@ -2011,6 +2017,11 @@ enum UsageFormat {
         let digits = converted >= 0.01 ? 2 : 4
         return Money.display(value, digits: digits)
     }
+
+    /// 不带货币符号的金额，用于面板用量列表
+    static func moneyPlain(_ value: Double) -> String {
+        money(value).replacingOccurrences(of: Money.symbol, with: "").trimmingCharacters(in: .whitespaces)
+    }
 }
 
 // MARK: - 官方用量（按 API Key）
@@ -2322,6 +2333,45 @@ enum ManualCostFile {
     }
 }
 
+enum SubscriptionQuotaGate {
+    static let defaults = UserDefaults.standard
+
+    static var monthKey: String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM"
+        return f.string(from: Date())
+    }
+
+    /// 观察到月额度回落（重置）时记录一次，等待用户确认
+    static func observe(_ result: SubscriptionResult) {
+        guard let metric = result.values.first(where: { $0.label.contains("月") }),
+              let used = metric.usedPercent else { return }
+        let d = defaults
+        let key = monthKey
+        let lastMonth = d.string(forKey: "subQuotaMonth")
+        let lastUsed = d.object(forKey: "subQuotaUsed") as? Double
+
+        if let lastUsed, used < lastUsed - 10 {
+            d.set(key, forKey: "subQuotaResetMonth")
+            d.removeObject(forKey: "subQuotaDismissedMonth")
+        } else if lastMonth != key {
+            d.set(key, forKey: "subQuotaMonth")
+        }
+        d.set(key, forKey: "subQuotaMonth")
+        d.set(used, forKey: "subQuotaUsed")
+    }
+
+    /// 重置已发生但还没确认 → 本月订阅暂不计入
+    static var awaitingConfirmation: Bool {
+        defaults.string(forKey: "subQuotaResetMonth") == monthKey
+            && defaults.string(forKey: "subQuotaConfirmedMonth") != monthKey
+    }
+
+    static func confirm() {
+        defaults.set(monthKey, forKey: "subQuotaConfirmedMonth")
+    }
+}
+
 final class ManualCostStore: ObservableObject {
     static let shared = ManualCostStore()
 
@@ -2336,7 +2386,14 @@ final class ManualCostStore: ObservableObject {
     }
 
     var total: Double {
-        costs.reduce(0) { $0 + $1.total }
+        costs.reduce(0) { sum, cost in
+            var months = cost.chargedMonths
+            if cost.recurring, SubscriptionQuotaGate.awaitingConfirmation {
+                // 本月额度还没确认重置，本月订阅先不计入
+                months = max(0, months - 1)
+            }
+            return sum + cost.amount * Double(months)
+        }
     }
 
     @discardableResult
@@ -3965,7 +4022,7 @@ private final class SubtleMenuButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         var size = super.intrinsicContentSize
-        size.width += 16
+        size.width += 8
         size.height = 24
         return size
     }
@@ -4033,13 +4090,6 @@ private struct MenuButton: NSViewRepresentable {
         button.focusRingType = .none
         button.controlSize = .mini
         button.font = .systemFont(ofSize: 11)
-        button.imagePosition = .imageTrailing
-        let chevron = NSImage.SymbolConfiguration(pointSize: 8, weight: .semibold)
-        button.image = NSImage(
-            systemSymbolName: "chevron.down",
-            accessibilityDescription: nil
-        )?.withSymbolConfiguration(chevron)
-        button.imageScaling = .scaleProportionallyDown
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
@@ -4550,9 +4600,18 @@ enum SubscriptionLoader {
                 return
             }
             guard http.statusCode == 200 else {
+                var message = L.t("接口返回 \(http.statusCode)", "HTTP \(http.statusCode)")
+                if http.statusCode == 401 {
+                    message += L.t("：key 无效，请重新复制", ": key invalid, copy it again")
+                } else if http.statusCode == 403 {
+                    message += L.t(
+                        "：这个 key 不被订阅覆盖，请用 Console → Settings 里的个人 API key",
+                        ": this key is not covered by the plan; use the personal API key from Console → Settings"
+                    )
+                }
                 completion(SubscriptionResult(
                     values: [],
-                    error: L.t("接口返回 \(http.statusCode)", "HTTP \(http.statusCode)"),
+                    error: message,
                     fetchedAt: Date()
                 ))
                 return
@@ -4602,9 +4661,14 @@ final class SubscriptionStore: ObservableObject {
             .appendingPathComponent("Library/Application Support/DeepSeekCost/subscription-cache.json")
     }
 
+    private var monitorTimer: Timer?
+
     init() {
         reload()
         loadCache()
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
     }
 
     var activeSources: [SubscriptionSource] {
@@ -4616,7 +4680,34 @@ final class SubscriptionStore: ObservableObject {
               let decoded = try? JSONDecoder().decode([SubscriptionSource].self, from: data) else {
             return
         }
-        sources = decoded
+        let migrated = Self.migrate(decoded)
+        sources = migrated
+        if migrated != decoded {
+            save()
+        }
+    }
+
+    /// 老版本写过 zen 地址和缺少 rolling 指标，启动时顺手补上
+    private static func migrate(_ list: [SubscriptionSource]) -> [SubscriptionSource] {
+        list.map { source in
+            var item = source
+            if item.url == "https://opencode.ai/zen/go/v1/usage" {
+                item.url = "https://opencode.ai/inference/go/v1/usage"
+            }
+            if item.url.contains("inference/go/v1/usage"),
+               !item.metrics.contains(where: { $0.path.contains("rolling") }) {
+                item.metrics.insert(
+                    SubscriptionMetric(
+                        label: "5h",
+                        kind: .usedPercent,
+                        path: "usage.rolling.percent",
+                        resetPath: "usage.rolling.resetsAt"
+                    ),
+                    at: 0
+                )
+            }
+            return item
+        }
     }
 
     private func save() {
@@ -4688,6 +4779,7 @@ final class SubscriptionStore: ObservableObject {
                 } else {
                     self.results[sourceID] = result
                     if !result.values.isEmpty {
+                        SubscriptionQuotaGate.observe(result)
                         self.saveCache()
                     }
                 }
@@ -4700,7 +4792,7 @@ enum SubscriptionPreset {
     static func opencodeGo() -> SubscriptionSource {
         SubscriptionSource(
             name: "OpenCode Go",
-            url: "https://opencode.ai/zen/go/v1/usage",
+            url: "https://opencode.ai/inference/go/v1/usage",
             auth: .bearer,
             token: localOpenCodeKey() ?? "",
             metrics: [
@@ -4852,6 +4944,33 @@ final class SubscriptionSettings: ObservableObject {
     }
 }
 
+enum PanelSection: String, CaseIterable, Identifiable {
+    case header, price, usage, subscriptions, balance, footer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .header: return L.t("时段与倒计时", "Session & countdown")
+        case .price: return L.t("模型价格", "Model pricing")
+        case .usage: return L.t("我的用量", "My usage")
+        case .subscriptions: return L.t("订阅与花费", "Plans & costs")
+        case .balance: return L.t("余额", "Balance")
+        case .footer: return L.t("底部说明", "Footer notes")
+        }
+    }
+
+    static let defaultOrder = "header,price,usage,subscriptions,balance,footer"
+
+    static func ordered(from raw: String) -> [PanelSection] {
+        var list = raw.split(separator: ",").compactMap { PanelSection(rawValue: String($0)) }
+        for item in allCases where !list.contains(item) {
+            list.append(item)
+        }
+        return list
+    }
+}
+
 struct ContentView: View {
     let onQuit: () -> Void
 
@@ -4860,6 +4979,8 @@ struct ContentView: View {
     @AppStorage("currencyMode") private var currencyRaw = DisplayCurrency.cny.rawValue
     @AppStorage("usdRate") private var usdRate = 7.2
     @AppStorage("panelOpacity") private var panelOpacity = 1.0
+    @AppStorage("panelAutoWidth") private var panelAutoWidth = false
+    @AppStorage("panelWidthValue") private var panelWidthValue = 320.0
     @AppStorage("showHeaderSection") private var showHeaderSection = true
     @AppStorage("showPriceSection") private var showPriceSection = true
     @AppStorage("showUsageSection") private var showUsageSection = true
@@ -4867,6 +4988,7 @@ struct ContentView: View {
     @ObservedObject private var subscriptionPrefs = SubscriptionSettings.shared
     @AppStorage("showBalanceSection") private var showBalanceSection = true
     @AppStorage("showFooterSection") private var showFooterSection = true
+    @AppStorage("panelSectionOrder") private var sectionOrderRaw = PanelSection.defaultOrder
     @StateObject private var period = PeriodModel()
     @StateObject private var usage = UsageStore()
     @StateObject private var official = OfficialStore()
@@ -4883,6 +5005,44 @@ struct ContentView: View {
     @State private var hoveringBalance = false
     @State private var pricingRevision = 0
     @AppStorage("usageDisplayMode") private var usageDisplayModeRaw = UsageDisplayMode.numbers.rawValue
+    @AppStorage("subQuotaResetMonth") private var quotaResetMonth = ""
+    @AppStorage("subQuotaConfirmedMonth") private var quotaConfirmedMonth = ""
+    @AppStorage("subQuotaDismissedMonth") private var quotaDismissedMonth = ""
+    @State private var showQuotaConfirm = false
+
+    @ViewBuilder
+    private func sectionView(_ section: PanelSection) -> some View {
+        switch section {
+        case .header:
+            if showHeaderSection {
+                header
+                Divider()
+            }
+        case .price:
+            if showPriceSection {
+                priceSection
+                Divider()
+            }
+        case .usage:
+            if showUsageSection {
+                usageSection
+                Divider()
+            }
+        case .subscriptions:
+            if showSubscriptions, !visibleSubscriptionSources.isEmpty {
+                subscriptionSection
+            }
+        case .balance:
+            if showBalanceSection {
+                balanceRow
+                Divider()
+            }
+        case .footer:
+            if showFooterSection {
+                footer
+            }
+        }
+    }
 
     private var tier: Tier { Tier(rawValue: tierRaw) ?? .flash }
     private var peak: Bool { period.peak }
@@ -4893,27 +5053,8 @@ struct ContentView: View {
         let _ = usdRate
         let _ = pricingRevision
         VStack(alignment: .leading, spacing: 0) {
-            if showHeaderSection {
-                header
-                Divider()
-            }
-            if showPriceSection {
-                priceSection
-                Divider()
-            }
-            if showUsageSection {
-                usageSection
-                Divider()
-            }
-            if showSubscriptions, !visibleSubscriptionSources.isEmpty {
-                subscriptionSection
-            }
-            if showBalanceSection {
-                balanceRow
-                Divider()
-            }
-            if showFooterSection {
-                footer
+            ForEach(PanelSection.ordered(from: sectionOrderRaw)) { section in
+                sectionView(section)
             }
         }
         .frame(width: panelWidth)
@@ -4997,6 +5138,7 @@ struct ContentView: View {
             UserDefaults.standard.set(Double(width), forKey: "panelWidth")
             resizeSoon()
         }
+
         .onChange(of: official.state) { _ in
             resizeSoon()
         }
@@ -5120,6 +5262,9 @@ struct ContentView: View {
     }
 
     private var panelWidth: CGFloat {
+        if !panelAutoWidth, panelWidthValue > 1 {
+            return CGFloat(panelWidthValue)
+        }
         let visible = [
             showHeaderSection,
             showPriceSection,
@@ -5148,7 +5293,9 @@ struct ContentView: View {
 
         func add(_ name: String, _ amount: Double, manual: Bool = false) {
             guard amount > 0.0001 else { return }
-            if let index = items.firstIndex(where: { $0.name == name }) {
+            if let index = items.firstIndex(where: {
+                $0.name.compare(name, options: .caseInsensitive) == .orderedSame
+            }) {
                 if manual && !items[index].manual {
                     items[index].amount = amount
                     items[index].manual = true
@@ -5225,15 +5372,15 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "circle")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(peak ? Color.orange : Color.green)
+                        .foregroundStyle(peak ? Theme.calmOrange : Theme.calmGreen)
                     Text(peak ? L.t("高峰时段", "Peak hours") : L.t("空闲时段", "Off-peak"))
                         .font(.system(size: 17, weight: .semibold))
                     Text(peak ? L.t("标准价", "Standard") : L.t("5 折", "50% off"))
                         .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill((peak ? Color.orange : Color.green).opacity(0.15)))
-                        .foregroundStyle(peak ? Color.orange : Color.green)
+                        .background(Capsule().fill((peak ? Theme.calmOrange : Theme.calmGreen).opacity(0.13)))
+                        .foregroundStyle(peak ? Theme.calmOrange : Theme.calmGreen)
                 }
                 ClockLine()
             }
@@ -5271,11 +5418,11 @@ struct ContentView: View {
                         .gridColumnAlignment(.leading)
                     Text(L.t("空闲", "Off-peak"))
                         .font(.system(size: 11, weight: peak ? .regular : .bold))
-                        .foregroundStyle(peak ? Color.secondary : Color.green)
+                        .foregroundStyle(peak ? Color.secondary : Theme.calmGreen)
                         .frame(width: 66, alignment: .trailing)
                     Text(L.t("高峰", "Peak"))
                         .font(.system(size: 11, weight: peak ? .bold : .regular))
-                        .foregroundStyle(peak ? Color.orange : Color.secondary)
+                        .foregroundStyle(peak ? Theme.calmOrange : Color.secondary)
                         .frame(width: 66, alignment: .trailing)
                 }
                 GridRow {
@@ -5467,6 +5614,9 @@ struct ContentView: View {
             ForEach(visibleSubscriptionSources) { source in
                 subscriptionRow(source)
             }
+            if needsQuotaConfirm {
+                quotaConfirmRow
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -5474,21 +5624,63 @@ struct ContentView: View {
         .frame(minHeight: subscriptionStyle == .bars ? 54 : 20, alignment: .leading)
     }
 
+    private var monthlySubscriptionCharge: Double {
+        manualCosts.costs.filter { $0.recurring }.reduce(0) { $0 + $1.amount }
+    }
+
+    private var needsQuotaConfirm: Bool {
+        let key = SubscriptionQuotaGate.monthKey
+        return quotaResetMonth == key
+            && quotaConfirmedMonth != key
+            && quotaDismissedMonth != key
+            && monthlySubscriptionCharge > 0
+    }
+
+    private var quotaConfirmRow: some View {
+        HStack(spacing: 6) {
+            Text(L.t(
+                "月额度已重置，本月订阅 \(Money.display(monthlySubscriptionCharge)) 计入总花费？",
+                "Quota reset. Add \(Money.display(monthlySubscriptionCharge)) to total?"
+            ))
+            .font(.system(size: 9))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button(L.t("计入", "Add")) { showQuotaConfirm = true }
+                .controlSize(.mini)
+            Button(L.t("暂不", "Later")) {
+                quotaDismissedMonth = SubscriptionQuotaGate.monthKey
+            }
+            .controlSize(.mini)
+        }
+        .alert(L.t("确认计入本月订阅？", "Add this month's subscription?"), isPresented: $showQuotaConfirm) {
+            Button(L.t("计入总花费", "Add to total")) { SubscriptionQuotaGate.confirm() }
+            Button(L.t("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(Money.display(monthlySubscriptionCharge))
+        }
+    }
+
     private func subscriptionRow(_ source: SubscriptionSource) -> some View {
         let result = subscriptions.results[source.id]
         let values = result?.values ?? []
         let title = source.name.isEmpty ? L.t("订阅", "Plan") : source.name
         let isFirst = subscriptions.activeSources.first?.id == source.id
+        let stale = result?.error != nil && !(result?.values.isEmpty ?? true)
         let refreshButton = Button {
             balance.refresh(token: balanceAccount?.token, force: true)
             subscriptions.refresh(force: true)
         } label: {
             Image(systemName: "arrow.clockwise")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(stale ? Theme.calmOrange : Color.secondary)
         }
         .buttonStyle(.plain)
-        .help(L.t("刷新余额与订阅", "Refresh balance and plans"))
+        .help(stale
+              ? (result?.error ?? L.t("上次刷新失败，显示的是缓存数据", "Last refresh failed; showing cached data"))
+              : L.t("刷新余额与订阅", "Refresh balance and plans"))
 
         return Group {
             if subscriptionStyle == .bars {
@@ -5534,6 +5726,12 @@ struct ContentView: View {
 
                     Spacer(minLength: 2)
                     if isFirst {
+                        if stale {
+                            Text(L.t("未刷新", "stale"))
+                                .font(.system(size: 8))
+                                .foregroundStyle(Theme.calmOrange)
+                                .help(result?.error ?? "")
+                        }
                         refreshButton
                     }
                 }
@@ -5604,13 +5802,13 @@ struct ContentView: View {
     private func subscriptionColor(_ percent: Double?) -> Color {
         guard let percent else { return .secondary }
         if subscriptionMode == .used {
-            if percent >= 90 { return .red }
-            if percent >= 70 { return .orange }
-            return Theme.accent
+            if percent >= 90 { return Theme.calmRed }
+            if percent >= 70 { return Theme.calmOrange }
+            return Theme.calmBlue
         }
-        if percent <= 10 { return .red }
-        if percent <= 30 { return .orange }
-        return Theme.accent
+        if percent <= 10 { return Theme.calmRed }
+        if percent <= 30 { return Theme.calmOrange }
+        return Theme.calmBlue
     }
 
     private var usageSection: some View {
@@ -5619,6 +5817,23 @@ struct ContentView: View {
                 Text(L.t("我的用量", "My usage"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
+
+                MenuButton(
+                    selection: Binding(
+                        get: { usage.selectedPeriod.rawValue },
+                        set: { raw in
+                            if let period = UsagePeriod(rawValue: raw) {
+                                usage.selectedPeriod = period
+                            }
+                        }
+                    ),
+                    options: periodOptions,
+                    footer: allTimeSpendText.map { L.t("总花费", "Total spent") + "    \($0)" },
+                    footerAction: { openSpendBreakdown() },
+                    footerHelp: L.t("点击查看花费构成", "Click to view the spending breakdown"),
+                    help: "统计区间：今日 / 近 7 天 / 本月（自然月，月初重置）/ 全部。下方「总花费」为有史以来的累计花费"
+                )
+                .fixedSize()
 
                 MenuButton(
                     selection: Binding(
@@ -5656,24 +5871,10 @@ struct ContentView: View {
                 )
                 .fixedSize()
 
-                MenuButton(
-                    selection: Binding(
-                        get: { usage.selectedPeriod.rawValue },
-                        set: { raw in
-                            if let period = UsagePeriod(rawValue: raw) {
-                                usage.selectedPeriod = period
-                            }
-                        }
-                    ),
-                    options: periodOptions,
-                    footer: allTimeSpendText.map { L.t("总花费", "Total spent") + "    \($0)" },
-                    footerAction: { openSpendBreakdown() },
-                    footerHelp: L.t("点击查看花费构成", "Click to view the spending breakdown"),
-                    help: "统计区间：今日 / 近 7 天 / 本月（自然月，月初重置）/ 全部。下方「总花费」为有史以来的累计花费"
-                )
                 .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 6)
+
                 Button {
                     refreshActiveSource(force: true, runLocal: true)
                 } label: {
@@ -5719,9 +5920,9 @@ struct ContentView: View {
                         HStack(spacing: 4) {
                             Text(L.t("本地模型已省", "Saved on local models"))
                                 .foregroundStyle(.secondary)
-                            Text(UsageFormat.money(totalSaved))
+                            Text(UsageFormat.moneyPlain(totalSaved))
                                 .fontWeight(.semibold)
-                                .foregroundStyle(totalSaved > 0 ? .green : .secondary)
+                                .foregroundStyle(totalSaved > 0 ? Theme.calmGreen : .secondary)
                             Text(L.t("按 \(tier.name) 价", "at \(tier.name) pricing"))
                                 .font(.system(size: 8))
                                 .foregroundStyle(.tertiary)
@@ -5732,16 +5933,19 @@ struct ContentView: View {
                     }
 
                     if !sourceEntries.isEmpty {
-                        Text(L.t("API 用量", "API usage") + " · \(periodTitle(usage.selectedPeriod))")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .padding(.top, 2)
+                        HStack(spacing: 6) {
+                            Text(L.t("API 用量", "API usage") + " · \(periodTitle(usage.selectedPeriod))")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                            Spacer(minLength: 4)
+                            rankingToggle(sourceEntries.count)
+                        }
+                        .padding(.top, 2)
 
                         ForEach(Array(displayedSourceEntries.enumerated()), id: \.element.id) { index, api in
                             rankingRow(index + 1, api)
                         }
 
-                        rankingToggle(sourceEntries.count)
                         trendBlock
                     } else if !hasAnyUsage {
                         usageEmptyCard(
@@ -5754,7 +5958,6 @@ struct ContentView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    hitRateBlock
                 case .unavailable:
                     usageZeroState(
                         L.t("还没有接入用量数据", "No usage data yet"),
@@ -5768,11 +5971,15 @@ struct ContentView: View {
                 }
             }
 
+            hitRateBlock
+
             HStack(spacing: 6) {
-                Text(sourceNote)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !sourceNote.isEmpty {
+                    Text(sourceNote)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
                 if isOfficialSource {
                     Button(L.t("管理账号", "Manage accounts")) { showSources = true }
@@ -5940,10 +6147,7 @@ struct ContentView: View {
                 "Local source \"\(local.name)\": reads sources/\(local.id).jsonl; Refresh runs the command first"
             )
         }
-        return L.t(
-            "费用只统计 DeepSeek；Ollama 等本地模型按 DeepSeek 同档价格折算「已省」，仅供参考",
-            "Cost only counts DeepSeek; local models such as Ollama are priced at the same tier to estimate savings"
-        )
+        return ""
     }
 
     private var customAvailable: Bool {
@@ -5979,15 +6183,22 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 112, alignment: .leading)
-            Text(showCost ? UsageFormat.money(bucket.cost) : (saved > 0 ? "\(L.t("省", "saved")) \(UsageFormat.money(saved))" : "—"))
+                .frame(width: panelWidth >= 340 ? 112 : 84, alignment: .leading)
+            if panelWidth >= 300 {
+                Text("\(UsageFormat.tokens(bucket.tokens)) tokens")
+                    .font(.system(size: 10))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer(minLength: 6)
+            Text(showCost ? UsageFormat.moneyPlain(bucket.cost) : (saved > 0 ? "\(L.t("省", "saved")) \(UsageFormat.moneyPlain(saved))" : "—"))
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-            Spacer()
-            Text("\(UsageFormat.tokens(bucket.tokens)) tokens")
-                .font(.system(size: 10))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: 84, alignment: .trailing)
         }
     }
 
@@ -6007,43 +6218,49 @@ struct ContentView: View {
 
     private func rankingRow(_ rank: Int, _ api: ApiUsage) -> some View {
         let saved = savedAmount(api.bucket)
-        return HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text("\(rank)")
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(rank == 1 ? Color.orange : Color.secondary)
-                .frame(width: 12)
-            Text(api.model)
-                .font(.system(size: 10.5))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(api.model)
-            if usage.selectedSource == "all" {
-                Text("·")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.tertiary)
-                Text(providerName(api.provider))
-                    .font(.system(size: 8))
-                    .foregroundStyle(.tertiary)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(rank)")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, alignment: .leading)
+                Text(api.model)
+                    .font(.system(size: 10.5))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(api.model)
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    if api.provider != "deepseek", saved > 0 {
+                        Text(L.t("省", "saved"))
+                            .font(.system(size: L.isEnglish ? 8.5 : 10))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(api.provider == "deepseek"
+                         ? UsageFormat.moneyPlain(api.bucket.cost)
+                         : (saved > 0 ? UsageFormat.moneyPlain(saved) : "—"))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                }
+                .frame(width: 84, alignment: .trailing)
             }
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                Text(api.provider == "deepseek" || saved <= 0 ? "" : L.t("省", "saved"))
-                    .font(.system(size: L.isEnglish ? 8.5 : 11, weight: .semibold, design: .monospaced))
-                    .frame(width: L.isEnglish ? 28 : 11, alignment: .leading)
-                Text(api.provider == "deepseek"
-                     ? UsageFormat.money(api.bucket.cost)
-                     : (saved > 0 ? UsageFormat.money(saved) : "—"))
-                    .frame(width: 58, alignment: .trailing)
+
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(Color.secondary)
+                    .frame(width: 4, height: 4)
+                Text(providerName(api.provider))
+                    .foregroundStyle(.secondary)
+                Text("·")
+                    .foregroundStyle(.tertiary)
+                Text("\(UsageFormat.tokens(api.bucket.tokens)) tokens")
+                    .foregroundStyle(.tertiary)
             }
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .monospacedDigit()
-            Text(UsageFormat.tokens(api.bucket.tokens))
-                .font(.system(size: 9))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .frame(width: 46, alignment: .trailing)
+            .font(.system(size: 8.5))
+            .lineLimit(1)
+            .padding(.leading, 17)
         }
+        .padding(.vertical, 1)
     }
 
     private var customSection: some View {
@@ -6117,7 +6334,7 @@ struct ContentView: View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Text("\(rank)")
                 .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(rank == 1 ? Color.orange : Color.secondary)
+                .foregroundStyle(.secondary)
                 .frame(width: 12)
             Text(app.app)
                 .font(.system(size: 10.5))
@@ -6292,7 +6509,7 @@ struct ContentView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(rank)")
                     .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(rank == 1 ? Color.orange : Color.secondary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 12)
                 Text(key.name)
                     .font(.system(size: 10.5))
@@ -6661,8 +6878,8 @@ struct ContentView: View {
 
     private func rateColor(_ rate: Double?) -> Color {
         guard let rate else { return Color.secondary.opacity(0.3) }
-        if rate < 0.5 { return Color(nsColor: .systemOrange) }
-        return .green
+        if rate < 0.5 { return Theme.calmOrange }
+        return Theme.calmGreen
     }
 
     private func dayLabel(_ date: Date) -> String {
@@ -6708,7 +6925,7 @@ struct ContentView: View {
             if let snapshot = balance.snapshot {
                 Text(balanceText(snapshot))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(snapshot.total < 5 ? Color.red : Color.primary)
+                    .foregroundStyle(snapshot.total < 5 ? Theme.calmRed : Color.primary)
                     .help("充值余额 \(balanceMoney(snapshot.normal, currency: snapshot.currency)) · 赠送 \(balanceMoney(snapshot.bonus, currency: snapshot.currency))")
             } else if balance.state == .loading {
                 ProgressView()
@@ -6750,6 +6967,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .tint(Theme.calmRed)
                 .padding(.trailing, visibleSubscriptionSources.isEmpty ? 40 : 16)
                 .transition(.opacity)
             }
@@ -6806,6 +7024,30 @@ struct ContentView: View {
 
 }
 
+private struct SectionDropDelegate: DropDelegate {
+    let target: PanelSection
+    @Binding var orderRaw: String
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let source = PanelSection(rawValue: raw) else { return }
+            DispatchQueue.main.async {
+                var list = PanelSection.ordered(from: orderRaw)
+                guard let from = list.firstIndex(of: source),
+                      let to = list.firstIndex(of: target),
+                      from != to else { return }
+                let item = list.remove(at: from)
+                list.insert(item, at: to)
+                orderRaw = list.map(\.rawValue).joined(separator: ",")
+                NotificationCenter.default.post(name: .dsResizePopover, object: nil)
+            }
+        }
+        return true
+    }
+}
+
 struct SettingsView: View {
     let onDockChanged: (Bool) -> Void
 
@@ -6814,6 +7056,8 @@ struct SettingsView: View {
     @AppStorage("currencyMode") private var currencyRaw = DisplayCurrency.cny.rawValue
     @AppStorage("usdRate") private var usdRate = 7.2
     @AppStorage("panelOpacity") private var panelOpacity = 1.0
+    @AppStorage("panelAutoWidth") private var panelAutoWidth = false
+    @AppStorage("panelWidthValue") private var panelWidthValue = 320.0
     @AppStorage("showHeaderSection") private var showHeaderSection = true
     @AppStorage("showPriceSection") private var showPriceSection = true
     @AppStorage("showUsageSection") private var showUsageSection = true
@@ -6821,6 +7065,7 @@ struct SettingsView: View {
     @ObservedObject private var subscriptionPrefs = SubscriptionSettings.shared
     @AppStorage("showBalanceSection") private var showBalanceSection = true
     @AppStorage("showFooterSection") private var showFooterSection = true
+    @AppStorage("panelSectionOrder") private var sectionOrderRaw = PanelSection.defaultOrder
     @AppStorage("autoCheckUpdates") private var autoCheckUpdates = true
     @AppStorage("appIcon") private var appIconRaw = AppIconChoice.cat.rawValue
     @AppStorage("statusRingStyle") private var ringStyleRaw = StatusRingStyle.soft.rawValue
@@ -6834,6 +7079,7 @@ struct SettingsView: View {
     @ObservedObject private var subscriptions = SubscriptionStore.shared
     @State private var costName = ""
     @State private var costAmount = ""
+    @State private var costCurrencyIsUSD = false
     @State private var costDate = Date()
     @State private var costRecurring = false
     @State private var costError: String?
@@ -6878,7 +7124,7 @@ struct SettingsView: View {
                         .foregroundStyle(.red)
                 }
 
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
                     Picker("", selection: source.auth) {
                         ForEach(SubscriptionAuth.allCases) { auth in
                             Text(auth.title).tag(auth)
@@ -6888,7 +7134,7 @@ struct SettingsView: View {
                     .labelsHidden()
 
                     if value.auth != .none {
-                        SecureField(L.t("Key", "Key"), text: source.token)
+                        SecureField(L.t("Key（粘贴个人 API key）", "Key (personal API key)"), text: source.token)
                             .textFieldStyle(.roundedBorder)
                     }
                 }
@@ -6939,6 +7185,15 @@ struct SettingsView: View {
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
+                Button {
+                    subscriptions.remove(value.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L.t("删除订阅", "Delete plan"))
                 Toggle("", isOn: source.enabled)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -7083,7 +7338,7 @@ struct SettingsView: View {
                     Text("English").tag(AppLanguage.en.rawValue)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 140)
+                .frame(width: 160)
                 .labelsHidden()
             }
 
@@ -7116,6 +7371,26 @@ struct SettingsView: View {
                         Slider(value: $panelOpacity, in: 0.8...1.0, step: 0.01)
                     }
                     .font(.system(size: 11))
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(L.t("面板宽度", "Panel width"))
+                            Spacer()
+                            Text(panelAutoWidth ? L.t("自动", "Auto") : "\(Int(panelWidthValue))")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $panelWidthValue, in: 260...480, step: 10)
+                            .disabled(panelAutoWidth)
+                        Toggle(L.t("自动宽度", "Auto width"), isOn: $panelAutoWidth)
+                    }
+                    .font(.system(size: 11))
+                    .onChange(of: panelWidthValue) { _ in
+                        NotificationCenter.default.post(name: .dsResizePopover, object: nil)
+                    }
+                    .onChange(of: panelAutoWidth) { _ in
+                        NotificationCenter.default.post(name: .dsResizePopover, object: nil)
+                    }
 
                     sectionTitle(L.t("状态圆环", "Status ring"))
 
@@ -7294,12 +7569,24 @@ struct SettingsView: View {
                     sectionTitle(L.t("显示模块", "Visible sections"))
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle(L.t("时段与倒计时", "Session & countdown"), isOn: $showHeaderSection)
-                        Toggle(L.t("模型价格", "Model pricing"), isOn: $showPriceSection)
-                        Toggle(L.t("我的用量", "My usage"), isOn: $showUsageSection)
-                        Toggle(L.t("订阅与花费", "Plans & costs"), isOn: $showSubscriptions)
-                        Toggle(L.t("余额", "Balance"), isOn: $showBalanceSection)
-                        Toggle(L.t("底部说明", "Footer notes"), isOn: $showFooterSection)
+                        ForEach(PanelSection.ordered(from: sectionOrderRaw)) { section in
+                            HStack(spacing: 6) {
+                                Image(systemName: "line.3.horizontal")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                                    .frame(width: 16, height: 18)
+                                    .contentShape(Rectangle())
+                                    .onDrag {
+                                        NSItemProvider(object: section.rawValue as NSString)
+                                    }
+                                Toggle(section.title, isOn: sectionToggle(section))
+                                Spacer()
+                            }
+                            .onDrop(
+                                of: [.text],
+                                delegate: SectionDropDelegate(target: section, orderRaw: $sectionOrderRaw)
+                            )
+                        }
                     }
                     .font(.system(size: 11))
                     .onChange(of: showHeaderSection) { _ in notifyResize() }
@@ -7423,10 +7710,19 @@ struct SettingsView: View {
                                 .font(.system(size: 10))
 
                             HStack(spacing: 8) {
-                                TextField(L.t("金额 (\(Money.symbol))", "Amount (\(Money.symbol))"), text: $costAmount)
+                                Picker("", selection: $costCurrencyIsUSD) {
+                                    Text("￥").tag(false)
+                                    Text("＄").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                                .frame(width: 58)
+
+                                TextField(L.t("金额", "Amount"), text: $costAmount)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(size: 10))
-                                    .frame(width: 80)
+                                    .frame(width: 62)
                                 DatePicker("", selection: $costDate, in: ...Date(), displayedComponents: .date)
                                     .labelsHidden()
                                     .controlSize(.small)
@@ -7604,7 +7900,8 @@ struct SettingsView: View {
             costError = L.t("请输入大于 0 的金额", "Enter an amount greater than 0")
             return
         }
-        guard manualCosts.add(name: costName, amount: Money.toCNY(amount), date: costDate, recurring: costRecurring) else {
+        let amountCNY = costCurrencyIsUSD ? amount * usdRate : amount
+        guard manualCosts.add(name: costName, amount: amountCNY, date: costDate, recurring: costRecurring) else {
             costError = L.t("名称不能为空", "Name cannot be empty")
             return
         }
@@ -7744,6 +8041,17 @@ struct SettingsView: View {
         Text(text)
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.tertiary)
+    }
+
+    private func sectionToggle(_ section: PanelSection) -> Binding<Bool> {
+        switch section {
+        case .header: return $showHeaderSection
+        case .price: return $showPriceSection
+        case .usage: return $showUsageSection
+        case .subscriptions: return $showSubscriptions
+        case .balance: return $showBalanceSection
+        case .footer: return $showFooterSection
+        }
     }
 
     private func notifyResize() {
@@ -7940,7 +8248,7 @@ private struct PanelGlassBackground: View {
             PanelVisualEffect(scheme: scheme)
             LinearGradient(
                 colors: scheme == .light
-                    ? [Color.white.opacity(0.66), Color.white.opacity(0.50)]
+                    ? [Color.white.opacity(0.30), Color.white.opacity(0.18)]
                     : [Color.black.opacity(0.54), Color.black.opacity(0.38)],
                 startPoint: .top,
                 endPoint: .bottom
@@ -8944,16 +9252,16 @@ struct StatusMenuView: View {
             MenuRow(title: L.t("退出", "Quit"), shortcut: "⌘Q", action: onQuit)
         }
         .padding(6)
-        .frame(width: 212)
+        .frame(width: 180)
         .background(MenuVisualEffect())
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
 private struct MenuVisualEffect: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .menu
+        view.material = .popover
         view.blendingMode = .behindWindow
         view.state = .active
         return view
@@ -8973,23 +9281,20 @@ private struct MenuRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ZStack {
-                if checked {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-            }
-            .frame(width: 14)
+            Text(title)
+                .font(.system(size: 12.5))
 
             if let emoji {
                 Text(emoji)
                     .font(.system(size: 12))
             }
 
-            Text(title)
-                .font(.system(size: 12.5))
-
             Spacer(minLength: 12)
+
+            if checked {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+            }
 
             if let shortcut {
                 Text(shortcut)
@@ -9475,7 +9780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         host.frame = NSRect(x: 0, y: 0, width: 212, height: 320)
         host.layoutSubtreeIfNeeded()
         host.wantsLayer = true
-        host.layer?.cornerRadius = 10
+        host.layer?.cornerRadius = 12
         host.layer?.masksToBounds = true
 
         let size = host.fittingSize
