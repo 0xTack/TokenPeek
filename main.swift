@@ -6047,7 +6047,6 @@ struct ContentView: View {
             }
 
             usageEmptyCard(title: title, detail: detail)
-            hitRateBlock
         }
     }
 
@@ -6193,12 +6192,20 @@ struct ContentView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             Spacer(minLength: 6)
-            Text(showCost ? UsageFormat.moneyPlain(bucket.cost) : (saved > 0 ? "\(L.t("省", "saved")) \(UsageFormat.moneyPlain(saved))" : "—"))
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(width: 84, alignment: .trailing)
+            HStack(spacing: 4) {
+                if !showCost, saved > 0 {
+                    Text(L.t("省", "saved"))
+                        .font(.system(size: L.isEnglish ? 8.5 : 10))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                }
+                Text(showCost ? UsageFormat.moneyPlain(bucket.cost) : (saved > 0 ? UsageFormat.moneyPlain(saved) : "—"))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .frame(width: 46, alignment: .trailing)
+            }
+            .frame(width: 84, alignment: .trailing)
         }
     }
 
@@ -6230,17 +6237,20 @@ struct ContentView: View {
                     .truncationMode(.middle)
                     .help(api.model)
                 Spacer(minLength: 4)
-                HStack(spacing: 2) {
+                HStack(spacing: 4) {
                     if api.provider != "deepseek", saved > 0 {
                         Text(L.t("省", "saved"))
                             .font(.system(size: L.isEnglish ? 8.5 : 10))
                             .foregroundStyle(.secondary)
+                            .frame(width: 12)
                     }
                     Text(api.provider == "deepseek"
                          ? UsageFormat.moneyPlain(api.bucket.cost)
                          : (saved > 0 ? UsageFormat.moneyPlain(saved) : "—"))
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .frame(width: 46, alignment: .trailing)
                 }
                 .frame(width: 84, alignment: .trailing)
             }
@@ -6324,8 +6334,6 @@ struct ContentView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
-
-                hitRateBlock
             }
         }
     }
@@ -6433,8 +6441,6 @@ struct ContentView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
-
-                hitRateBlock
             }
         }
     }
@@ -6489,8 +6495,6 @@ struct ContentView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
-
-                hitRateBlock
             }
         }
     }
