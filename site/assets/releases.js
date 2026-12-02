@@ -1,38 +1,45 @@
 window.DEEPSEEK_RELEASE = {
-  "version": "1.11",
+  "version": "1.12",
   "date": "2026-12-02",
   "versions": {
-    "mac": "1.11"
+    "mac": "1.12"
   },
-  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.11/",
+  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.12/",
   "downloads": [
     {
       "id": "mac-arm64",
       "platform": "macOS",
       "name": "Apple Silicon",
       "arch": "arm64",
-      "version": "1.11",
+      "version": "1.12",
       "min": "macOS 14 Sonoma 或更高",
       "recommended": true,
       "files": [
         {
           "type": "dmg",
           "label": "下载 .dmg",
-          "file": "TokenPeek-1.11-AppleSilicon.dmg",
+          "file": "TokenPeek-1.12-AppleSilicon.dmg",
           "size": "6.0 MB",
-          "sha256": "310872fc8a10d363a8dbf610f745beac5578e3b95cd6fd6225495edc46e52185"
+          "sha256": "e924c9f84cac995c4540de8882ee335bf4d77123ed4af78e9914aaa55f269c29"
         },
         {
           "type": "zip",
           "label": "下载 .zip",
-          "file": "TokenPeek-1.11-AppleSilicon.zip",
+          "file": "TokenPeek-1.12-AppleSilicon.zip",
           "size": "5.6 MB",
-          "sha256": "c6e0af61603a92479bd0262b376165b4e17119030f66c9786b9f0632bc0b2f87"
+          "sha256": "96d7a828e5fe0f6846fb728cd0a4c97dcab866d0c6a293bc099bc559879d84ef"
         }
       ]
     }
   ],
   "history": [
+    {
+      "version": "1.12",
+      "date": "2026-12-02",
+      "notes": [
+        "修复「省」列与金额对齐，去掉重复的缓存命中率模块"
+      ]
+    },
     {
       "version": "1.11",
       "date": "2026-12-02",
