@@ -1621,6 +1621,7 @@ struct ApiUsage: Identifiable {
     let provider: String
     let model: String
     var bucket: UsageBucket
+    var label: String? = nil
 
     var id: String { "\(provider)|\(model)" }
 }
@@ -1967,6 +1968,7 @@ final class UsageStore: ObservableObject {
                         || self.selectedSource.hasPrefix("official:")
                     let isLocal = self.selectedSource.hasPrefix("local:")
                     if self.selectedSource != "all",
+                       self.selectedSource != "everything",
                        self.selectedSource != "custom",
                        !isOfficial,
                        !isLocal,
@@ -3004,6 +3006,7 @@ struct CustomAppUsage: Identifiable {
 
 struct CustomUsage {
     var apps: [String: UsageBucket] = [:]
+    var models: [String: UsageBucket] = [:]
 
     var all: UsageBucket {
         apps.values.reduce(into: UsageBucket()) { result, bucket in
@@ -3012,6 +3015,14 @@ struct CustomUsage {
             result.output += bucket.output
             result.cost += bucket.cost
         }
+    }
+
+    var rankedModels: [CustomAppUsage] {
+        models.map { CustomAppUsage(app: $0.key, bucket: $0.value) }
+            .filter { $0.bucket.tokens > 0 || $0.bucket.cost > 0 }
+            .sorted { lhs, rhs in
+                lhs.bucket.tokens > rhs.bucket.tokens
+            }
     }
 
     var ranked: [CustomAppUsage] {
@@ -3180,13 +3191,13 @@ enum CustomUsageLoader {
             let bucket = UsageBucket(hit: hit, miss: miss, output: output, cost: cost)
             validRecords += 1
 
-            add(bucket, app: app, to: &snapshot.all)
+            add(bucket, app: app, model: model, to: &snapshot.all)
 
             if date >= startToday {
-                add(bucket, app: app, to: &snapshot.today)
+                add(bucket, app: app, model: model, to: &snapshot.today)
             }
             if date >= startWeek {
-                add(bucket, app: app, to: &snapshot.week)
+                add(bucket, app: app, model: model, to: &snapshot.week)
             }
             if date >= trendStart {
                 let day = calendar.startOfDay(for: date)
@@ -3199,7 +3210,7 @@ enum CustomUsageLoader {
                 }
             }
             if date >= startMonth {
-                add(bucket, app: app, to: &snapshot.month)
+                add(bucket, app: app, model: model, to: &snapshot.month)
             }
         }
 
@@ -3220,13 +3231,22 @@ enum CustomUsageLoader {
         return snapshot
     }
 
-    private static func add(_ bucket: UsageBucket, app: String, to usage: inout CustomUsage) {
+    private static func add(_ bucket: UsageBucket, app: String, model: String? = nil, to usage: inout CustomUsage) {
         var current = usage.apps[app] ?? UsageBucket()
         current.hit += bucket.hit
         current.miss += bucket.miss
         current.output += bucket.output
         current.cost += bucket.cost
         usage.apps[app] = current
+
+        if let model, !model.isEmpty {
+            var modelBucket = usage.models[model] ?? UsageBucket()
+            modelBucket.hit += bucket.hit
+            modelBucket.miss += bucket.miss
+            modelBucket.output += bucket.output
+            modelBucket.cost += bucket.cost
+            usage.models[model] = modelBucket
+        }
     }
 
     private static func parseDate(record: Record, fallback: Date) -> Date {
@@ -3701,35 +3721,34 @@ enum LocalSourceAI {
     static func prompt(sourceName: String? = nil) -> String {
         let target = sourceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tool = target.isEmpty ? "我的一个本地 AI 工具" : "「\(target)」"
+        let name = target.isEmpty ? "显示名称" : target
         let folder = LocalSourcesFile.folderURL.path
 
         return """
-        我在使用 macOS 上的「TokenPeek」，想把\(tool)的用量接入成一个本地数据源。请直接帮我完成，不要只给示例。
+        我在 macOS 上用「TokenPeek」看用量，想把\(tool)的用量接成一个本地数据源。请直接写好脚本并运行，不要只给示例。
 
-        数据目录：\(folder)
-        每个来源是一个 .jsonl 文件；App 会自动扫描这个目录，不需要改 App。
+        目录：\(folder)
+        每个来源一个 .jsonl，App 会自动扫描，不用改 App。
 
-        每行一个 JSON，字段如下：
-        {"app":"显示名称","time":"2026-11-01T12:00:00+08:00","model":"deepseek-flash","hit":0,"miss":1234,"output":567,"cost":0.01}
+        每行一条：
+        {"app":"\(name)","time":"2026-11-01T12:00:00+08:00","model":"deepseek-flash","hit":0,"miss":1234,"output":567,"cost":0.01}
 
-        字段说明：
-        - app：显示在 App 里的名称，例如 "Claude Code"
-        - time：ISO8601，或 "yyyy-MM-dd HH:mm:ss"（北京时间）
-        - model：模型名；名字里带 pro 的按 Pro 计价，其余按 Flash
-        - hit：缓存命中的输入 token；没有该字段就填 0
-        - miss：未命中的输入 token；如果工具只给总输入 token，就全部填这里
-        - output：输出 token
-        - cost：可选；不填的话 App 会按 DeepSeek 官方价自动计算
+        字段：
+        - app：显示名称
+        - time：ISO8601 或 "yyyy-MM-dd HH:mm:ss"（北京时间）
+        - model：模型名，带 pro 按 Pro 计价，其余按 Flash
+        - hit / miss / output：缓存命中输入 / 未命中输入 / 输出 token；只有总输入就全填 miss
+        - cost：可选，不填按 DeepSeek 官方价算
 
-        请按这个顺序做：
-        1. 找到\(tool)在本机的用量数据（日志、SQLite、配置文件或本地 API），先告诉我数据在哪里、字段怎么对应；
-        2. 写一个可重复运行的脚本（Python / Shell / Node 都可以），把历史记录转换成上面的 JSONL；
-        3. 脚本不要写入任何 API Key、Cookie 或 Token，也不要上传数据；缺的字段按上面的规则补 0；
-        4. 把脚本保存到 \(folder) 下，并立刻运行一次，生成 .jsonl；
-        5. 校验每行都是合法 JSON，告诉我文件名、记录条数和总 tokens；
-        6. 如果\(tool)根本没有可读的用量数据，请直接说明无法接入，不要编造数据。
+        步骤：
+        1. 先在本机找到\(tool)的用量数据（日志 / SQLite / 本地 API），说明位置和字段映射
+        2. 写可重复运行的脚本（Python / Shell / Node），把历史记录转成上面的 JSONL
+        3. 不写入 API Key / Cookie / Token，不上传数据；缺的字段补 0
+        4. 保存到 \(folder) 并运行一次，生成 .jsonl
+        5. 校验每行 JSON 合法，报告文件名、条数、总 tokens
+        6. 找不到可读数据就直说，不要编造
 
-        环境变量 DS_SOURCE_FILE 会指向目标文件（如果 App 运行脚本），手动运行时也可以直接用这个目录下的路径。
+        如果你能直接读写本机文件（Claude Code / Cursor / Codex 等），请直接创建文件。
         """
     }
 
@@ -3755,40 +3774,74 @@ enum LocalSourceAI {
 struct AIHelpView: View {
     let sourceName: String?
 
+    @State private var toolName: String
     @State private var copied = false
 
+    init(sourceName: String?) {
+        self.sourceName = sourceName
+        _toolName = State(initialValue: sourceName ?? "")
+    }
+
     private var prompt: String {
-        LocalSourceAI.prompt(sourceName: sourceName)
+        let typed = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LocalSourceAI.prompt(sourceName: typed.isEmpty ? nil : typed)
+    }
+
+    private func step(_ index: Int, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text("\(index)")
+                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.secondary)
+                .frame(width: 12, height: 12)
+                .background(Circle().fill(Color.secondary.opacity(0.12)))
+            Text(text)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             Text(L.t("让 AI 帮我接入新来源", "Let AI add a new source"))
                 .font(.system(size: 16, weight: .semibold))
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L.t("1 复制下面的提示词", "1 Copy the prompt below"))
-                Text(L.t("2 打开任意一个 AI 网页", "2 Open any AI chat"))
-                Text(L.t("3 粘贴发送，等它写完脚本", "3 Paste, send, and let it finish the script"))
-                Text(L.t("4 回到 TokenPeek 点刷新", "4 Back in TokenPeek, hit refresh"))
+            HStack(spacing: 7) {
+                Text(L.t("工具", "Tool"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField(
+                    L.t("例如 Claude Code、Cursor、Codex", "e.g. Claude Code, Cursor, Codex"),
+                    text: $toolName
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11))
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+
+            HStack(spacing: 6) {
+                step(1, L.t("复制提示词", "Copy prompt"))
+                Text("›").foregroundStyle(.tertiary).font(.system(size: 9))
+                step(2, L.t("发给 AI", "Send to AI"))
+                Text("›").foregroundStyle(.tertiary).font(.system(size: 9))
+                step(3, L.t("回来点刷新", "Refresh"))
+                Spacer()
+            }
 
             ScrollView {
                 Text(prompt)
                     .font(.system(size: 10.5, design: .monospaced))
+                    .lineSpacing(1.5)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .padding(9)
             }
-            .frame(height: 260)
+            .frame(height: 300)
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.07)))
 
             HStack(spacing: 8) {
                 Button(copied ? L.t("已复制", "Copied") : L.t("复制提示词", "Copy prompt")) {
-                    LocalSourceAI.copyPrompt(sourceName: sourceName)
+                    LocalSourceAI.copyPrompt(sourceName: toolName.isEmpty ? sourceName : toolName)
                     copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -3817,6 +3870,12 @@ struct AIHelpView: View {
                 .buttonStyle(.borderless)
                 .font(.system(size: 9))
             }
+
+            Text(L.t("有文件权限的 AI（Claude Code / Cursor / Codex）可以直接把 .jsonl 建好；网页版只能给你脚本，需要你自己运行。",
+                   "AI tools with file access can create the .jsonl directly; web chats can only give you a script to run."))
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .frame(width: 520)
@@ -4073,6 +4132,7 @@ private struct MenuButton: NSViewRepresentable {
     var footerHelp: String? = nil
     var actions: [(title: String, run: () -> Void)] = []
     var submenu: MenuSubmenu? = nil
+    var topOption: (id: String, title: String)? = nil
     var displayTitle: String? = nil
     let help: String
 
@@ -4097,7 +4157,10 @@ private struct MenuButton: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.parent = self
-        button.title = displayTitle ?? options.first { $0.id == selection }?.title ?? selection
+        button.title = displayTitle
+            ?? options.first { $0.id == selection }?.title
+            ?? (topOption?.id == selection ? topOption?.title : nil)
+            ?? ""
         button.toolTip = help
         button.invalidateIntrinsicContentSize()
     }
@@ -4111,6 +4174,19 @@ private struct MenuButton: NSViewRepresentable {
 
         @objc func showMenu(_ sender: NSButton) {
             let menu = NSMenu()
+
+            if let top = parent.topOption {
+                let item = NSMenuItem(
+                    title: top.title,
+                    action: #selector(selectItem(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = top.id
+                item.state = parent.selection == top.id ? .on : .off
+                menu.addItem(item)
+                menu.addItem(.separator())
+            }
 
             if let submenu = parent.submenu {
                 let parentItem = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
@@ -4137,7 +4213,7 @@ private struct MenuButton: NSViewRepresentable {
                 menu.addItem(parentItem)
             }
 
-            for option in parent.options {
+            for option in parent.options where option.id != parent.topOption?.id {
                 let item = NSMenuItem(
                     title: option.title,
                     action: #selector(selectItem(_:)),
@@ -4989,6 +5065,7 @@ struct ContentView: View {
     @AppStorage("showBalanceSection") private var showBalanceSection = true
     @AppStorage("showFooterSection") private var showFooterSection = true
     @AppStorage("panelSectionOrder") private var sectionOrderRaw = PanelSection.defaultOrder
+    @AppStorage("rankingLabelFirst") private var rankingLabelFirst = true
     @StateObject private var period = PeriodModel()
     @StateObject private var usage = UsageStore()
     @StateObject private var official = OfficialStore()
@@ -5101,7 +5178,7 @@ struct ContentView: View {
         .onChange(of: usage.selectedPeriod) { newPeriod in
             usage.showAllRanking = false
             official.expandedKeyID = nil
-            if isOfficialSource {
+            if isOfficialSource || isEverythingSource {
                 official.refresh(period: newPeriod, force: true)
             }
             resizeSoon()
@@ -5114,7 +5191,15 @@ struct ContentView: View {
                 official.refresh(period: usage.selectedPeriod, force: true)
                 balance.refresh(token: selectedAccount?.token, force: true)
             } else {
-                if source == "custom" {
+                if source == "everything" {
+                    custom.refresh(force: true)
+                    for local in localSources.sources {
+                        localUsage.refresh(local, run: false)
+                    }
+                    official.configure(account: selectedAccount)
+                    official.refresh(period: usage.selectedPeriod, force: true)
+                    balance.refresh(token: balanceAccount?.token, force: true)
+                } else if source == "custom" {
                     custom.refresh(force: true)
                 } else if let local = selectedLocalSource {
                     localUsage.refresh(local, run: true)
@@ -5177,10 +5262,13 @@ struct ContentView: View {
                 localSources: localSources,
                 selectedSource: usage.selectedSource,
                 selectedOfficialAccountID: usage.selectedOfficialAccountID,
+                providers: usage.providers,
                 onSelectSource: { sourceID in
                     if sourceID.hasPrefix("official:") {
                         usage.selectedOfficialAccountID = String(sourceID.dropFirst("official:".count))
                         usage.selectedSource = "official"
+                    } else if sourceID.caseInsensitiveCompare("local:opencode") == .orderedSame {
+                        usage.selectedSource = "all"
                     } else {
                         usage.selectedSource = sourceID
                     }
@@ -5195,6 +5283,158 @@ struct ContentView: View {
 
     private var isOfficialSource: Bool {
         usage.selectedSource == "official" || usage.selectedSource.hasPrefix("official:")
+    }
+
+    private var isEverythingSource: Bool {
+        usage.selectedSource == "everything"
+    }
+
+    private var currentUsageSet: UsageSet {
+        switch usage.selectedPeriod {
+        case .all: return usage.allTime
+        case .today: return usage.today
+        case .week: return usage.week
+        case .month: return usage.month
+        }
+    }
+
+    private func isAggregateName(_ text: String) -> Bool {
+        text.contains("全部") || text.lowercased().contains("all sources")
+    }
+
+    private var defaultDetailedSourceID: String {
+        if let local = localSources.sources.first(where: { !isAggregateName($0.name) }) {
+            return local.sourceID
+        }
+        if let provider = usage.providers.first {
+            return provider
+        }
+        return accounts.accounts.isEmpty ? "all" : "official"
+    }
+
+    private func normalizedSourceName(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// 名称能和已配置订阅对上的本地来源，视为订阅覆盖，费用记为省钱。
+    private func isSubscriptionSource(_ source: LocalSource) -> Bool {
+        let haystack = normalizedSourceName(source.name + source.id)
+        guard !haystack.isEmpty else { return false }
+        return SubscriptionStore.shared.sources.contains { subscription in
+            let needle = normalizedSourceName(subscription.name)
+            return !needle.isEmpty && haystack.contains(needle)
+        }
+    }
+
+    private func asSubscriptionSavings(_ bucket: UsageBucket) -> UsageBucket {
+        var result = bucket
+        result.savedFlash += result.cost
+        result.savedPro += result.cost
+        result.cost = 0
+        return result
+    }
+
+    private func localUsageForPeriod(_ source: LocalSource, period: UsagePeriod) -> CustomUsage {
+        let snapshot = localUsage.snapshot(for: source.id) ?? CustomSnapshot()
+        switch period {
+        case .all: return snapshot.all
+        case .today: return snapshot.today
+        case .week: return snapshot.week
+        case .month: return snapshot.month
+        }
+    }
+
+    private func mergedBucket(_ lhs: UsageBucket, _ rhs: UsageBucket) -> UsageBucket {
+        var result = lhs
+        result.hit += rhs.hit
+        result.miss += rhs.miss
+        result.output += rhs.output
+        result.cost += rhs.cost
+        result.savedFlash += rhs.savedFlash
+        result.savedPro += rhs.savedPro
+        return result
+    }
+
+    private func everythingBucket(for period: UsagePeriod) -> UsageBucket {
+        var result = UsageBucket()
+        switch period {
+        case .all: result = mergedBucket(result, usage.allTime.bucket(source: "all"))
+        case .today: result = mergedBucket(result, usage.today.bucket(source: "all"))
+        case .week: result = mergedBucket(result, usage.week.bucket(source: "all"))
+        case .month: result = mergedBucket(result, usage.month.bucket(source: "all"))
+        }
+
+        for source in localSources.sources where !isAggregateName(source.name) {
+            var bucket = localUsageForPeriod(source, period: period).all
+            if isSubscriptionSource(source) {
+                bucket = asSubscriptionSavings(bucket)
+            }
+            result = mergedBucket(result, bucket)
+        }
+
+        result = mergedBucket(result, official.usage.all)
+
+        let customSet: CustomUsage
+        switch period {
+        case .all: customSet = custom.all
+        case .today: customSet = custom.today
+        case .week: customSet = custom.week
+        case .month: customSet = custom.month
+        }
+        result = mergedBucket(result, customSet.all)
+        return result
+    }
+
+    private var everythingEntries: [ApiUsage] {
+        var list: [ApiUsage] = []
+
+        for api in currentUsageSet.entries(source: "all") {
+            list.append(ApiUsage(
+                provider: api.provider,
+                model: api.model,
+                bucket: api.bucket,
+                label: "OpenCode · " + providerName(api.provider)
+            ))
+        }
+
+        for source in localSources.sources where !isAggregateName(source.name) {
+            for app in localUsageForPeriod(source, period: usage.selectedPeriod).rankedModels {
+                let bucket = isSubscriptionSource(source)
+                    ? asSubscriptionSavings(app.bucket)
+                    : app.bucket
+                list.append(ApiUsage(
+                    provider: source.id,
+                    model: app.app,
+                    bucket: bucket,
+                    label: source.name
+                ))
+            }
+        }
+
+        for key in official.usage.ranked {
+            list.append(ApiUsage(
+                provider: "official:\(key.id)",
+                model: "API · " + (selectedAccount?.name ?? "DeepSeek"),
+                bucket: key.bucket,
+                label: key.name
+            ))
+        }
+
+        for app in customUsage.ranked {
+            list.append(ApiUsage(
+                provider: "custom",
+                model: app.app,
+                bucket: app.bucket,
+                label: app.app
+            ))
+        }
+
+        return list
+            .filter {
+                $0.bucket.tokens > 0 || $0.bucket.cost > 0
+                    || $0.bucket.savedFlash > 0 || $0.bucket.savedPro > 0
+            }
+            .sorted { $0.bucket.tokens > $1.bucket.tokens }
     }
 
     private var selectedAccount: OfficialAccount? {
@@ -5231,13 +5471,50 @@ struct ContentView: View {
             }
         }
 
+        // 本地 opencode.jsonl 已合并进内建的「OpenCode · 全部」。
+        if usage.selectedSource.caseInsensitiveCompare("local:opencode") == .orderedSame {
+            usage.selectedSource = "all"
+        }
+
+        if usage.selectedSource == "all" {
+            usage.selectedSource = defaultDetailedSourceID
+        }
+        if let local = selectedLocalSource, isAggregateName(local.name) {
+            let prefix = local.name.components(separatedBy: "·").first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            let siblings = localSources.sources.filter {
+                !isAggregateName($0.name) && $0.name.hasPrefix(prefix)
+            }
+            if let sub = siblings.first(where: { isSubscriptionSource($0) }) {
+                usage.selectedSource = sub.sourceID
+            } else if let withData = siblings.first(where: {
+                !(localUsage.snapshot(for: $0.id)?.all.apps.isEmpty ?? true)
+            }) {
+                usage.selectedSource = withData.sourceID
+            } else if let first = siblings.first {
+                usage.selectedSource = first.sourceID
+            } else {
+                usage.selectedSource = defaultDetailedSourceID
+            }
+        }
+
         let ids = Set(sourceOptions.map { $0.id })
         if !ids.contains(usage.selectedSource), !isOfficialSource {
-            usage.selectedSource = accounts.accounts.isEmpty ? "all" : "official"
+            usage.selectedSource = defaultDetailedSourceID
         }
     }
 
     private func refreshActiveSource(force: Bool, runLocal: Bool) {
+        if isEverythingSource {
+            usage.refresh(force: force)
+            custom.refresh(force: force)
+            for source in localSources.sources { localUsage.refresh(source, run: runLocal) }
+            official.configure(account: selectedAccount)
+            official.refresh(period: usage.selectedPeriod, force: force)
+            balance.refresh(token: balanceAccount?.token, force: force)
+            officialTotals.refresh(accounts: accounts.accounts, force: force)
+            return
+        }
         if isOfficialSource {
             official.configure(account: selectedAccount)
             official.refresh(period: usage.selectedPeriod, force: force)
@@ -5330,11 +5607,6 @@ struct ContentView: View {
         }
         if case .ready = custom.state {
             add(L.t("自定义 App", "Custom app"), custom.all.all.cost)
-        }
-        for source in localSources.sources {
-            if let snapshot = localUsage.snapshot(for: source.id) {
-                add(source.name, snapshot.all.all.cost)
-            }
         }
 
         for cost in manualCosts.costs {
@@ -5515,6 +5787,7 @@ struct ContentView: View {
     }
 
     private func localBucket(_ period: UsagePeriod) -> UsageBucket {
+        if isEverythingSource { return everythingBucket(for: period) }
         let set: UsageSet
         switch period {
         case .all: set = usage.allTime
@@ -5534,6 +5807,22 @@ struct ContentView: View {
     }
 
     private var sourceAllTimeSpend: Double? {
+        if isEverythingSource {
+            var total = usage.allTime.bucket(source: "all").cost
+            for source in localSources.sources where !isAggregateName(source.name) {
+                let bucket = localUsageForPeriod(source, period: .all).all
+                if !isSubscriptionSource(source) {
+                    total += bucket.cost
+                }
+            }
+            for account in accounts.accounts {
+                if let value = officialTotals.totals[account.id] {
+                    total += value
+                }
+            }
+            total += custom.all.all.cost
+            return total
+        }
         if isOfficialSource {
             let officialAccounts = accounts.accounts.filter {
                 !$0.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -5577,16 +5866,19 @@ struct ContentView: View {
     }
 
     private var sourceOptions: [(id: String, title: String)] {
-        var options: [(id: String, title: String)] = []
+        var options: [(id: String, title: String)] = [("everything", L.t("全部", "All sources"))]
 
         if customAvailable {
             options.append(("custom", L.t("自定义 App", "Custom app")))
         }
         for source in localSources.sources {
-            options.append((source.sourceID, L.t("本地", "Local") + " · " + source.name))
+            // 本地 opencode.jsonl 与内建 OpenCode 来自同一个数据库，菜单里只保留后者。
+            if source.id.caseInsensitiveCompare("opencode") == .orderedSame { continue }
+            // 「全部」是概括项，不放进菜单
+            if isAggregateName(source.name) { continue }
+            options.append((source.sourceID, source.name))
         }
 
-        options.append(("all", L.t("OpenCode · 全部", "OpenCode · All")))
         for provider in usage.providers {
             options.append((provider, "OpenCode · \(providerName(provider))"))
         }
@@ -5811,6 +6103,67 @@ struct ContentView: View {
         return Theme.calmBlue
     }
 
+    private var everythingSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if usageDisplayMode == .bars {
+                summaryBars(showCost: true) { everythingBucket(for: $0) }
+            } else {
+                ForEach([UsagePeriod.today, .week, .month, .all]) { period in
+                    usageRow(
+                        period.title,
+                        everythingBucket(for: period),
+                        showCost: true,
+                        saved: savedAmount(everythingBucket(for: period))
+                    )
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L.t("已省", "Saved"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Text(UsageFormat.moneyPlain(totalSaved))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(totalSaved > 0 ? Theme.calmGreen : Color.secondary)
+                Text(L.t("按 \(tier.name) 价", "at \(tier.name) pricing"))
+                    .font(.system(size: 8))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                if todaySaved > 0 {
+                    Text(L.t("今日", "Today"))
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                    Text(UsageFormat.moneyPlain(todaySaved))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.calmGreen)
+                }
+            }
+
+            if !sourceEntries.isEmpty {
+                HStack(spacing: 6) {
+                    Text(L.t("用量明细", "Usage details") + " · \(periodTitle(usage.selectedPeriod))")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 4)
+                    rankingToggle(sourceEntries.count)
+                }
+                .padding(.top, 2)
+
+                ForEach(Array(displayedSourceEntries.enumerated()), id: \.element.id) { index, api in
+                    rankingRow(index + 1, api)
+                }
+
+                trendBlock
+            } else {
+                Text(L.t("该时段还没有用量", "No usage in this period"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
     private var usageSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
@@ -5862,11 +6215,12 @@ struct ContentView: View {
                         title: "DeepSeek",
                         options: accounts.accounts.isEmpty
                             ? [("official:none", L.t("＋ 添加账号", "＋ Add account"))]
-                            : accounts.accounts.map { ($0.sourceID, $0.name) }
+                            : accounts.accounts.map { ($0.sourceID, "API · " + $0.name) }
                     ),
+                    topOption: ("everything", L.t("全部", "All sources")),
                     displayTitle: isOfficialSource
                         ? (selectedAccount?.name ?? "DeepSeek")
-                        : nil,
+                        : (usage.selectedSource == "all" ? "OpenCode" : nil),
                     help: "DeepSeek：每个账号单独统计；本地来源：读取 sources 文件夹里的 jsonl；OpenCode：本机 OpenCode 记录"
                 )
                 .fixedSize()
@@ -5892,6 +6246,8 @@ struct ContentView: View {
                 customSection
             } else if let local = selectedLocalSource {
                 localSection(local)
+            } else if isEverythingSource {
+                everythingSection
             } else {
                 switch usage.state {
                 case .loading:
@@ -5917,24 +6273,33 @@ struct ContentView: View {
                     }
 
                     if sourceHasCost {
-                        HStack(spacing: 4) {
-                            Text(L.t("本地模型已省", "Saved on local models"))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(L.t("已省", "Saved"))
+                                .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                             Text(UsageFormat.moneyPlain(totalSaved))
-                                .fontWeight(.semibold)
-                                .foregroundStyle(totalSaved > 0 ? Theme.calmGreen : .secondary)
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(totalSaved > 0 ? Theme.calmGreen : Color.secondary)
                             Text(L.t("按 \(tier.name) 价", "at \(tier.name) pricing"))
                                 .font(.system(size: 8))
                                 .foregroundStyle(.tertiary)
-                            Spacer()
+                            Spacer(minLength: 8)
+                            if todaySaved > 0 {
+                                Text(L.t("今日", "Today"))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                                Text(UsageFormat.moneyPlain(todaySaved))
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.calmGreen)
+                            }
                         }
-                        .font(.system(size: 10))
-                        .monospacedDigit()
                     }
 
                     if !sourceEntries.isEmpty {
                         HStack(spacing: 6) {
-                            Text(L.t("API 用量", "API usage") + " · \(periodTitle(usage.selectedPeriod))")
+                            Text(L.t("用量明细", "Usage details") + " · \(periodTitle(usage.selectedPeriod))")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                             Spacer(minLength: 4)
@@ -6031,19 +6396,28 @@ struct ContentView: View {
             }
 
             if sourceHasCost {
-                HStack(spacing: 4) {
-                    Text(L.t("本地模型已省", "Saved on local models"))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(L.t("已省", "Saved"))
+                        .font(.system(size: 10))
                         .foregroundStyle(.secondary)
-                    Text("—")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.tertiary)
+                    Text(UsageFormat.moneyPlain(totalSaved))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(totalSaved > 0 ? Theme.calmGreen : Color.secondary)
                     Text(L.t("按 \(tier.name) 价", "at \(tier.name) pricing"))
                         .font(.system(size: 8))
                         .foregroundStyle(.tertiary)
-                    Spacer()
+                    Spacer(minLength: 8)
+                    if todaySaved > 0 {
+                        Text(L.t("今日", "Today"))
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                        Text(UsageFormat.moneyPlain(todaySaved))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.calmGreen)
+                    }
                 }
-                .font(.system(size: 10))
-                .monospacedDigit()
             }
 
             usageEmptyCard(title: title, detail: detail)
@@ -6051,7 +6425,8 @@ struct ContentView: View {
     }
 
     private var sourceEntries: [ApiUsage] {
-        selectedUsage.entries(source: usage.selectedSource)
+        if isEverythingSource { return everythingEntries }
+        return selectedUsage.entries(source: usage.selectedSource)
     }
 
     private var displayedSourceEntries: [ApiUsage] {
@@ -6075,7 +6450,8 @@ struct ContentView: View {
     }
 
     private var sourceHasCost: Bool {
-        usage.selectedSource == "all" || usage.selectedSource == "deepseek"
+        if isEverythingSource { return true }
+        return usage.selectedSource == "all" || usage.selectedSource == "deepseek"
     }
 
     private var usageDisplayMode: UsageDisplayMode {
@@ -6121,6 +6497,12 @@ struct ContentView: View {
     }
 
     private var sourceNote: String {
+        if isEverythingSource {
+            return L.t(
+                "合并全部来源：OpenCode、本地来源、DeepSeek 账号、自定义；订阅来源按省钱计",
+                "All sources combined: OpenCode, local sources, DeepSeek accounts, custom; subscription usage counts as savings"
+            )
+        }
         if isOfficialSource {
             var note = L.t(
                 "数据来自 DeepSeek 网页接口，按 API Key 排名；Token 只存本机文件（600 权限）",
@@ -6157,8 +6539,19 @@ struct ContentView: View {
         tier == .pro ? bucket.savedPro : bucket.savedFlash
     }
 
+    private var todaySaved: Double {
+        let bucket = isEverythingSource
+            ? everythingBucket(for: .today)
+            : usage.today.bucket(source: usage.selectedSource)
+        return tier == .pro ? bucket.savedPro : bucket.savedFlash
+    }
+
     private var totalSaved: Double {
-        tier == .pro ? selectedUsage.all.savedPro : selectedUsage.all.savedFlash
+        if isEverythingSource {
+            let bucket = everythingBucket(for: .all)
+            return tier == .pro ? bucket.savedPro : bucket.savedFlash
+        }
+        return tier == .pro ? selectedUsage.all.savedPro : selectedUsage.all.savedFlash
     }
 
     private func providerName(_ provider: String) -> String {
@@ -6223,29 +6616,39 @@ struct ContentView: View {
         }
     }
 
-    private func rankingRow(_ rank: Int, _ api: ApiUsage) -> some View {
-        let saved = savedAmount(api.bucket)
+    private func usageEntryRow(
+        rank: Int,
+        name: String,
+        model: String?,
+        bucket: UsageBucket,
+        forceCost: Bool = false
+    ) -> some View {
+        let saved = savedAmount(bucket)
+        let showsCost = forceCost || bucket.cost > 0
+        let detail = (model?.isEmpty == false && model != name) ? model : nil
+        let title = rankingLabelFirst ? name : (detail ?? name)
+        let subtitle = rankingLabelFirst ? detail : (detail == nil ? nil : name)
         return VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text("\(rank)")
                     .font(.system(size: 9, weight: .bold, design: .rounded))
                     .foregroundStyle(.secondary)
                     .frame(width: 12, alignment: .leading)
-                Text(api.model)
+                Text(title)
                     .font(.system(size: 10.5))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(api.model)
+                    .help(subtitle ?? title)
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
-                    if api.provider != "deepseek", saved > 0 {
+                    if !showsCost, saved > 0 {
                         Text(L.t("省", "saved"))
                             .font(.system(size: L.isEnglish ? 8.5 : 10))
                             .foregroundStyle(.secondary)
                             .frame(width: 12)
                     }
-                    Text(api.provider == "deepseek"
-                         ? UsageFormat.moneyPlain(api.bucket.cost)
+                    Text(showsCost
+                         ? UsageFormat.moneyPlain(bucket.cost)
                          : (saved > 0 ? UsageFormat.moneyPlain(saved) : "—"))
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
@@ -6259,11 +6662,13 @@ struct ContentView: View {
                 Circle()
                     .fill(Color.secondary)
                     .frame(width: 4, height: 4)
-                Text(providerName(api.provider))
-                    .foregroundStyle(.secondary)
-                Text("·")
-                    .foregroundStyle(.tertiary)
-                Text("\(UsageFormat.tokens(api.bucket.tokens)) tokens")
+                if let subtitle {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                    Text("·")
+                        .foregroundStyle(.tertiary)
+                }
+                Text("\(UsageFormat.tokens(bucket.tokens)) tokens")
                     .foregroundStyle(.tertiary)
             }
             .font(.system(size: 8.5))
@@ -6271,6 +6676,16 @@ struct ContentView: View {
             .padding(.leading, 17)
         }
         .padding(.vertical, 1)
+    }
+
+    private func rankingRow(_ rank: Int, _ api: ApiUsage) -> some View {
+        usageEntryRow(
+            rank: rank,
+            name: api.label ?? providerName(api.provider),
+            model: api.model,
+            bucket: api.bucket,
+            forceCost: api.provider == "deepseek"
+        )
     }
 
     private var customSection: some View {
@@ -6338,26 +6753,13 @@ struct ContentView: View {
         }
     }
 
-    private func customAppRow(_ rank: Int, _ app: CustomAppUsage) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text("\(rank)")
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(.secondary)
-                .frame(width: 12)
-            Text(app.app)
-                .font(.system(size: 10.5))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Text(UsageFormat.money(app.bucket.cost))
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-            Text(UsageFormat.tokens(app.bucket.tokens))
-                .font(.system(size: 9))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .frame(width: 56, alignment: .trailing)
-        }
+    private func customAppRow(_ rank: Int, _ app: CustomAppUsage, showSaving: Bool = false) -> some View {
+        usageEntryRow(
+            rank: rank,
+            name: app.app,
+            model: nil,
+            bucket: showSaving ? asSubscriptionSavings(app.bucket) : app.bucket
+        )
     }
 
     @ViewBuilder
@@ -6415,15 +6817,23 @@ struct ContentView: View {
                     .controlSize(.small)
                 }
             case .ready:
+                let isSubscription = isSubscriptionSource(source)
                 if usageDisplayMode == .bars {
-                    summaryBars(showCost: true) { localBucket(source.id, period: $0) }
+                    summaryBars(showCost: !isSubscription) { localBucket(source.id, period: $0) }
                 } else {
                     ForEach([UsagePeriod.today, .week, .month, .all]) { period in
-                        usageRow(period.title, localBucket(source.id, period: period))
+                        let raw = localBucket(source.id, period: period)
+                        let bucket = isSubscription ? asSubscriptionSavings(raw) : raw
+                        usageRow(
+                            period.title,
+                            bucket,
+                            showCost: !isSubscription,
+                            saved: isSubscription ? savedAmount(bucket) : 0
+                        )
                     }
                 }
 
-                let entries = localUsageSet(source.id, period: usage.selectedPeriod).ranked
+                let entries = localUsageSet(source.id, period: usage.selectedPeriod).rankedModels
                 if !entries.isEmpty {
                     Text(L.t("来源明细", "Details") + " · \(periodTitle(usage.selectedPeriod))")
                         .font(.system(size: 9, weight: .semibold))
@@ -6431,7 +6841,12 @@ struct ContentView: View {
                         .padding(.top, 2)
 
                     ForEach(Array(entries.prefix(usage.showAllRanking ? entries.count : 3).enumerated()), id: \.element.id) { index, app in
-                        customAppRow(index + 1, app)
+                        usageEntryRow(
+                            rank: index + 1,
+                            name: source.name,
+                            model: app.app,
+                            bucket: isSubscription ? asSubscriptionSavings(app.bucket) : app.bucket
+                        )
                     }
 
                     rankingToggle(entries.count)
@@ -6589,6 +7004,7 @@ struct ContentView: View {
     }
 
     private var activeBucket: UsageBucket {
+        if isEverythingSource { return everythingBucket(for: usage.selectedPeriod) }
         if isOfficialSource { return official.usage.all }
         if let local = selectedLocalSource {
             return localBucket(local.id, period: usage.selectedPeriod)
@@ -6731,6 +7147,25 @@ struct ContentView: View {
 
     private var trendDailyRecords: [(date: Date, model: String, tokens: Int64)] {
         var records: [(Date, String, Int64)] = []
+
+        if isEverythingSource {
+            for item in usage.daily {
+                records.append((item.date, providerName(item.provider), item.hit + item.miss + item.output))
+            }
+            for source in localSources.sources where !isAggregateName(source.name) {
+                for item in localUsage.snapshot(for: source.id)?.daily ?? [] {
+                    records.append((item.date, source.name, item.hit + item.miss + item.output))
+                }
+            }
+            let accountName = selectedAccount?.name ?? "DeepSeek"
+            for item in official.usage.daily {
+                records.append((item.date, accountName, item.hit + item.miss + item.output))
+            }
+            for item in custom.daily {
+                records.append((item.date, L.t("自定义", "Custom"), item.hit + item.miss + item.output))
+            }
+            return records.map { (date: $0.0, model: $0.1, tokens: $0.2) }
+        }
 
         if usage.selectedSource == "custom" {
             records = custom.daily.map {
@@ -7095,6 +7530,7 @@ struct SettingsView: View {
     @State private var probeErrors: [UUID: String] = [:]
     @State private var probing: UUID?
 
+    @AppStorage("rankingLabelFirst") private var rankingLabelFirst = true
     @State private var priceTierRaw = Tier.flash.rawValue
     @State private var priceDraft: [String: String] = [:]
     @State private var priceMessage: String?
@@ -7392,6 +7828,16 @@ struct SettingsView: View {
                     .onChange(of: panelWidthValue) { _ in
                         NotificationCenter.default.post(name: .dsResizePopover, object: nil)
                     }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L.t("排行显示顺序", "Ranking order"))
+                        Picker("", selection: $rankingLabelFirst) {
+                            Text(L.t("名称在上", "Name first")).tag(true)
+                            Text(L.t("模型在上", "Model first")).tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+                    .font(.system(size: 11))
                     .onChange(of: panelAutoWidth) { _ in
                         NotificationCenter.default.post(name: .dsResizePopover, object: nil)
                     }
@@ -8629,6 +9075,7 @@ struct SourcesManagerView: View {
     @ObservedObject var localSources: LocalSourcesStore
     let selectedSource: String
     let selectedOfficialAccountID: String
+    let providers: [String]
     let onSelectSource: (String) -> Void
     let onClose: () -> Void
 
@@ -8919,7 +9366,7 @@ struct SourcesManagerView: View {
             HStack {
                 Text(L.t("本地来源", "Local sources"))
                     .font(.system(size: 12, weight: .semibold))
-                Text("\(localSources.sources.count)")
+                Text("\(localSources.sources.filter { !$0.name.contains("全部") }.count)")
                     .font(.system(size: 9))
                     .foregroundStyle(.tertiary)
                 Spacer()
@@ -8943,7 +9390,7 @@ struct SourcesManagerView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ForEach(localSources.sources) { source in
+            ForEach(localSources.sources.filter { !$0.name.contains("全部") }) { source in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -8955,7 +9402,8 @@ struct SourcesManagerView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        if selectedSource == source.sourceID {
+                        if selectedSource == source.sourceID
+                            || (source.id.caseInsensitiveCompare("opencode") == .orderedSame && selectedSource == "all") {
                             Text(L.t("使用中", "In use"))
                                 .font(.system(size: 9))
                                 .foregroundStyle(.green)
@@ -8980,6 +9428,45 @@ struct SourcesManagerView: View {
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.06)))
+            }
+
+            if !providers.isEmpty {
+                Divider()
+                    .padding(.vertical, 2)
+
+                HStack(spacing: 6) {
+                    Text("OpenCode")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("\(providers.count)")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Text(L.t("读取本机 OpenCode 记录", "Reads local OpenCode records"))
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                }
+
+                ForEach(providers, id: \.self) { provider in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("OpenCode · \(provider.capitalized)")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(L.t("本机记录，不需要文件", "Built-in records, no file needed"))
+                                .font(.system(size: 9))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        if selectedSource == provider {
+                            Text(L.t("使用中", "In use"))
+                                .font(.system(size: 9))
+                                .foregroundStyle(.green)
+                        }
+                        Button(L.t("使用", "Use")) { onSelectSource(provider) }
+                            .controlSize(.mini)
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.06)))
+                }
             }
 
             if showLocalForm {
