@@ -1,38 +1,50 @@
 window.DEEPSEEK_RELEASE = {
-  "version": "1.12",
-  "date": "2026-12-02",
+  "version": "1.13",
+  "date": "2026-12-03",
   "versions": {
-    "mac": "1.12"
+    "mac": "1.13"
   },
-  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.12/",
+  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.13/",
   "downloads": [
     {
       "id": "mac-arm64",
       "platform": "macOS",
       "name": "Apple Silicon",
       "arch": "arm64",
-      "version": "1.12",
+      "version": "1.13",
       "min": "macOS 14 Sonoma 或更高",
       "recommended": true,
       "files": [
         {
           "type": "dmg",
           "label": "下载 .dmg",
-          "file": "TokenPeek-1.12-AppleSilicon.dmg",
-          "size": "6.0 MB",
-          "sha256": "e924c9f84cac995c4540de8882ee335bf4d77123ed4af78e9914aaa55f269c29"
+          "file": "TokenPeek-1.13-AppleSilicon.dmg",
+          "size": "6.1 MB",
+          "sha256": "2762d7881c4a16fe41f1f25629f482ada074bebf031df9c791d822e2e836c522"
         },
         {
           "type": "zip",
           "label": "下载 .zip",
-          "file": "TokenPeek-1.12-AppleSilicon.zip",
-          "size": "5.6 MB",
-          "sha256": "96d7a828e5fe0f6846fb728cd0a4c97dcab866d0c6a293bc099bc559879d84ef"
+          "file": "TokenPeek-1.13-AppleSilicon.zip",
+          "size": "5.7 MB",
+          "sha256": "b887bb68099279f905632b1bdcdf35d7a1b7fd2bc489c083f9d6085b632a856f"
         }
       ]
     }
   ],
   "history": [
+    {
+      "version": "1.13",
+      "date": "2026-12-03",
+      "notes": [
+        "来源菜单按明细来源展示，顶部「全部」合并所有来源；不再列出汇总文件",
+        "本地来源按模型拆分：名称在上、模型在下，排行顺序可在设置里切换",
+        "订阅来源自动识别：命中已配置订阅的用量不再算花费，统一计入「已省」",
+        "「已省」行新增今日节省；花费构成只统计 API 与订阅，客户端来源不再重复计算",
+        "修复 API Key 排行重复显示、来源按钮显示 all、Harness 花费重复计入的问题",
+        "「让 AI 帮我接入新来源」可填工具名，提示词更短、步骤更清楚"
+      ]
+    },
     {
       "version": "1.12",
       "date": "2026-12-02",
