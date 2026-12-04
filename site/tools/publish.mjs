@@ -5,6 +5,8 @@
  * 示例：
  *   ./publish.sh --version 1.2 --notes "修复 xxx|新增 yyy"
  *   ./publish.sh --version 1.2 --notes-file notes.txt
+ *   ./publish.sh --version 1.2 --notes-file notes.txt --notes-en-file notes.en.txt
+ *   ./publish.sh --version 1.2 --notes-en "Fixes xxx|Adds yyy"
  *   ./publish.sh --version 1.2 --base "https://github.com/you/repo/releases/download/v1.2/"
  *   ./publish.sh --check
  */
@@ -141,25 +143,28 @@ function collectPlatforms(data, versions, { copy, allowMissing }) {
   return result;
 }
 
-function parseNotes(data, version) {
-  const file = option('--notes-file');
-  let notes = [];
-
+function readNoteList(fileFlag, inlineFlag) {
+  const file = option(fileFlag);
   if (file) {
-    notes = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8')
+    return fs.readFileSync(path.resolve(process.cwd(), file), 'utf8')
       .split(/\r?\n/)
       .map((line) => line.trim().replace(/^[-*]\s*/, ''))
       .filter(Boolean);
-  } else {
-    const raw = option('--notes');
-    if (raw) notes = raw.split('|').map((item) => item.trim()).filter(Boolean);
   }
+  const raw = option(inlineFlag);
+  return raw ? raw.split('|').map((item) => item.trim()).filter(Boolean) : [];
+}
 
-  if (notes.length === 0) {
-    const previous = (data.history || []).find((item) => item.version === version);
-    if (previous) notes = previous.notes;
-  }
-  return notes;
+function parseNotes(data, version) {
+  const previous = (data.history || []).find((item) => item.version === version);
+  const notes = readNoteList('--notes-file', '--notes');
+  return notes.length ? notes : (previous ? previous.notes : []);
+}
+
+function parseNotesEn(data, version) {
+  const previous = (data.history || []).find((item) => item.version === version);
+  const notes = readNoteList('--notes-en-file', '--notes-en');
+  return notes.length ? notes : (previous && previous.notesEn ? previous.notesEn : []);
 }
 
 function writeRelease(data) {
@@ -220,6 +225,7 @@ if (copy) console.log('从构建目录复制安装包到 site/downloads/ ...');
 
 const downloads = collectPlatforms(data, versions, { copy, allowMissing });
 const notes = parseNotes(data, version);
+const notesEn = parseNotesEn(data, version);
 
 data.version = version;
 data.date = date;
@@ -230,6 +236,7 @@ data.downloads = downloads;
 const history = Array.isArray(data.history) ? data.history : [];
 const existingIndex = history.findIndex((item) => item.version === version);
 const entry = { version, date, notes };
+if (notesEn.length) entry.notesEn = notesEn;
 if (existingIndex >= 0) history[existingIndex] = entry;
 else history.unshift(entry);
 data.history = history;
@@ -249,6 +256,10 @@ for (const item of downloads) {
 if (notes.length) {
   console.log('更新说明：');
   for (const note of notes) console.log(`  - ${note}`);
+}
+if (notesEn.length) {
+  console.log('English notes：');
+  for (const note of notesEn) console.log(`  - ${note}`);
 }
 console.log('');
 console.log('下一步：');

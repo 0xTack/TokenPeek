@@ -1,0 +1,20 @@
+TokenPeek 打不开？先别删
+
+这是免费开源软件，没有 Apple 公证。macOS 会拦第一次打开，放行一次后不再提示，不上传任何数据。
+
+macOS 15 及以后：
+1. 双击 TokenPeek，弹窗点「完成」
+2. 打开 系统设置 → 隐私与安全性
+3. 找到「已阻止使用 TokenPeek」，点「仍要打开」，输入密码
+
+macOS 14 及更早：
+右键 App → 打开 → 再点「打开」
+
+终端：
+xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"
+
+提示「已损坏，应移到废纸篓」：不要删，执行
+xattr -cr "/Applications/TokenPeek.app"
+
+图文说明：https://0xtack.github.io/TokenPeek/macos-open.html

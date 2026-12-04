@@ -3,11 +3,70 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>macOS 打开说明 · TokenPeek</title>
-  <meta name="description" content="TokenPeek macOS 版打不开、提示无法验证开发者或已损坏时的处理方法。先不要移到废纸篓。" />
+  <title>安装问题 · TokenPeek</title>
+  <meta name="description" content="TokenPeek macOS 版装不上、打不开、提示无法验证开发者或已损坏？按症状找处理方法。先不要移到废纸篓。" />
   <meta name="theme-color" content="#0b0f14" />
   <link rel="icon" type="image/png" href="assets/icon-tokenpeek.png" />
   <link rel="stylesheet" href="assets/style.css" />
+  <style>
+    .quick {
+      margin: 26px 0 8px;
+      padding: 22px 24px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .quick h2 { margin: 0 0 12px; font-size: 17px; }
+    .quick ol { margin: 0; padding-left: 20px; }
+    .quick li { margin: 6px 0; }
+    .quick .hint { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+    .quick code { word-break: break-all; }
+
+    .symptom-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin: 20px 0 8px;
+    }
+    .symptom {
+      display: block;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      text-decoration: none;
+      color: inherit;
+      background: rgba(255, 255, 255, 0.02);
+      transition: border-color .15s ease, transform .15s ease;
+    }
+    .symptom:hover { border-color: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+    .symptom strong { display: block; font-size: 14px; }
+    .symptom span { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+
+    .doc h2[id] { scroll-margin-top: 90px; }
+    .code-row { position: relative; }
+    .code-row pre { padding-right: 68px; }
+    .doc .copy {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 3px 9px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .doc .copy:hover { color: inherit; }
+    .doc-en { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); }
+    .doc-en summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+    .doc-en[open] summary { margin-bottom: 8px; }
+    .doc-en h2, .doc-en h3 { margin-top: 24px; }
+    @media (max-width: 560px) {
+      .quick { padding: 18px; }
+    }
+  </style>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -37,76 +96,159 @@
       </nav>
 
       <article class="doc">
-        <span class="eyebrow">macOS</span>
-        <h1>打不开？先别移到废纸篓</h1>
+        <span class="eyebrow">安装帮助</span>
+        <h1>装不上 / 打不开？按症状找</h1>
         <p class="doc-lead">
-          TokenPeek 的 macOS 版使用 ad-hoc 签名，没有 Apple Developer ID，也没有做公证。
-          macOS 的 Gatekeeper 可能会拦截第一次打开。这不是病毒，也不会上传任何数据；代码是 MIT 开源的。
+          TokenPeek 使用 ad-hoc 签名，没有 Apple 公证。macOS 会拦截第一次打开，这不是病毒，
+          也不会上传任何数据。下面按你看到的提示分类，找到对应的一条照做即可。
         </p>
 
-        <div class="callout warn">
-          <strong>先别删</strong>
-          <span>如果提示「已损坏，应移到废纸篓」，不要点「移到废纸篓」。按下面的步骤处理，文件通常是完整的。</span>
+        <div class="quick">
+          <h2>最常见：提示「无法验证开发者」</h2>
+          <ol>
+            <li>双击 App，弹窗里点「完成」</li>
+            <li>打开 <strong>系统设置 → 隐私与安全性</strong></li>
+            <li>找到「已阻止使用 TokenPeek」，点 <strong>仍要打开</strong>，输入密码</li>
+          </ol>
+          <p class="hint">macOS 15 起 Apple 移除了「右键 → 打开」；只有 macOS 14 及更早还能右键打开。放行一次后不再提示。</p>
+          <p class="hint">不想手动放行：<code>curl -fsSL https://0xtack.github.io/TokenPeek/install.sh | sh</code>，安装脚本会自动处理隔离标记。</p>
         </div>
 
-        <h2>情况 1：提示「无法打开，因为无法验证开发者」</h2>
+        <h2>先看你遇到的是哪一种</h2>
+        <div class="symptom-grid">
+          <a class="symptom" href="#blocked">
+            <strong>无法验证开发者</strong>
+            <span>弹窗只有「完成」，没有「打开」</span>
+          </a>
+          <a class="symptom" href="#damaged">
+            <strong>已损坏，应移到废纸篓</strong>
+            <span>先别删，多半是隔离标记</span>
+          </a>
+          <a class="symptom" href="#nothing">
+            <strong>双击没反应 / 没有图标</strong>
+            <span>进程在跑但菜单栏看不到</span>
+          </a>
+          <a class="symptom" href="#rosetta">
+            <strong>Intel Mac 打不开</strong>
+            <span>1.11 起只提供 Apple Silicon 版</span>
+          </a>
+          <a class="symptom" href="#managed">
+            <strong>公司电脑 / 安全软件拦截</strong>
+            <span>MDM 策略不允许未公证 App</span>
+          </a>
+          <a class="symptom" href="#checksum">
+            <strong>安装包不完整</strong>
+            <span>解压失败或 SHA-256 对不上</span>
+          </a>
+        </div>
 
-        <h3>方式 A：右键打开</h3>
+        <h2 id="blocked">1. 提示「无法验证开发者」</h2>
+        <p><strong>macOS 15 Sequoia 及以后（15 / 26 / 27…）</strong></p>
         <ol>
-          <li>在「应用程序」里找到 <strong>TokenPeek</strong></li>
-          <li><strong>右键</strong>（或按住 Control 点按）→ 选择「打开」</li>
-          <li>在弹窗里再点一次「打开」</li>
-        </ol>
-
-        <h3>方式 B：系统设置里放行</h3>
-        <ol>
-          <li>先双击一次 App，让系统弹出拦截提示</li>
+          <li>双击 App，弹出「无法打开」后点「完成」</li>
           <li>打开 <strong>系统设置 → 隐私与安全性</strong></li>
-          <li>在页面下方找到「已阻止使用 TokenPeek」</li>
-          <li>点 <strong>仍要打开</strong>，输入开机密码或 Touch ID</li>
+          <li>向下找到「已阻止使用 TokenPeek」，点 <strong>仍要打开</strong></li>
+          <li>输入开机密码或 Touch ID，再点「打开」</li>
         </ol>
+        <p><strong>只有 macOS 14 及更早</strong>才能：右键（或 Control 点按）App →「打开」→ 再点「打开」。</p>
+        <p>终端方式（所有版本）：</p>
+        <div class="code-row"><pre><code id="cmd-strip">xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</code></pre><button class="copy" data-copy="cmd-strip">复制</button></div>
 
-        <h3>方式 C：终端移除隔离标记</h3>
-        <pre><code>xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
-open "/Applications/TokenPeek.app"</code></pre>
-
-        <h2>情况 2：提示「已损坏，应移到废纸篓」</h2>
-        <p>这是下载隔离标记导致的常见提示，不代表文件真的损坏。</p>
+        <h2 id="damaged">2. 提示「已损坏，应移到废纸篓」</h2>
+        <p>不是真的损坏，通常是下载隔离标记。先别点「移到废纸篓」：</p>
         <ol>
-          <li><strong>不要点「移到废纸篓」</strong></li>
-          <li>如果已经移进废纸篓，把它从废纸篓拖回「应用程序」</li>
-          <li>打开「终端」，执行：
-            <pre><code>xattr -cr "/Applications/TokenPeek.app"
-open "/Applications/TokenPeek.app"</code></pre>
-          </li>
-          <li>如果仍然提示，再按「情况 1」的方式右键 → 打开</li>
+          <li>如果已移进废纸篓，把它拖回「应用程序」</li>
+          <li>确认 App 在 <code>/Applications/TokenPeek.app</code>，不要在「下载」或解压临时目录里直接运行</li>
+          <li>打开「终端」，执行下面的命令</li>
         </ol>
+        <div class="code-row"><pre><code id="cmd-fix">xattr -cr "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</code></pre><button class="copy" data-copy="cmd-fix">复制</button></div>
+        <p>还提示的话，回到 <a href="#blocked">第 1 条</a> 用系统设置放行。</p>
 
-        <h2>情况 3：提示「需要 Rosetta」或架构不支持</h2>
+        <h2 id="nothing">3. 双击没反应，或菜单栏没有图标</h2>
+        <ul>
+          <li>打开「活动监视器」，搜索 <code>DeepSeekCost</code>：有进程说明 App 已启动，只是图标被挡住了</li>
+          <li>用了 Hidden Bar、Bartender、BlankTop 等收纳工具：展开折叠区，按住 <code>⌘</code> 把图标拖到右侧固定</li>
+          <li>刘海屏或菜单栏太挤：退出几个不用的菜单栏项，再 <code>⌘</code> 拖动 TokenPeek 图标</li>
+          <li>还是找不到，在终端执行 <code>open -a TokenPeek</code>，或退出 App 后重新打开</li>
+        </ul>
+        <p>想确认 App 本身是否正常：</p>
+        <div class="code-row"><pre><code id="cmd-test">"/Applications/TokenPeek.app/Contents/MacOS/DeepSeekCost" --self-test</code></pre><button class="copy" data-copy="cmd-test">复制</button></div>
+
+        <h2 id="rosetta">4. Intel Mac / 架构不支持</h2>
         <ul>
           <li>TokenPeek 只提供 Apple Silicon 安装包，适用于 M1 / M2 / M3 / M4 及更新机型</li>
           <li>下载文件名带 <code>AppleSilicon</code> 的版本</li>
           <li>Intel Mac 无法运行；1.11 起不再提供 Intel 安装包</li>
         </ul>
+        <p>不确定芯片：左上角  →「关于本机」→ 看「芯片」。</p>
 
-        <h2>校验安装包</h2>
-        <p>如果担心下载不完整，可以校验 SHA-256：</p>
-        <pre><code>shasum -a 256 ~/Downloads/TokenPeek-1.14-AppleSilicon.dmg</code></pre>
-        <p>把输出与下载页或 GitHub Release 里的校验值对比，一致就说明文件完整。</p>
-
-        <h2>为什么不做签名和公证</h2>
+        <h2 id="managed">5. 公司电脑 / MDM / 安全软件拦截</h2>
+        <p>公司管理的 Mac 可能禁止运行未公证的 App，或者安全软件会直接删除它。这种情况不要关系统安全设置去硬绕：</p>
         <ul>
-          <li>Apple Developer ID 年费 99 美元，公证流程也需要额外配置</li>
-          <li>这是一个免费、开源的小工具</li>
-          <li>源码公开，可以自行编译：<code>./build.sh</code></li>
-          <li>官方构建使用 ad-hoc 签名，功能完整，只是首次打开需要手动放行</li>
+          <li>先联系 IT，说明这是开源工具，可以提供源码和 SHA-256</li>
+          <li>换一台个人 Mac 使用</li>
+          <li>或者按仓库说明自行编译：<code>./build.sh</code></li>
         </ul>
 
-        <h2>卸载</h2>
-        <pre><code>pkill -f "TokenPeek.app/Contents/MacOS/DeepSeekCost"
-rm -rf "/Applications/TokenPeek.app"</code></pre>
-        <p>可选删除本机数据：</p>
-        <pre><code>rm -rf "$HOME/Library/Application Support/DeepSeekCost"</code></pre>
+        <h2 id="checksum">6. 安装包不完整 / 解压失败</h2>
+        <p>重新下载后校验 SHA-256，和 Release 页面公布的值对比：</p>
+        <div class="code-row"><pre><code id="cmd-sha">shasum -a 256 ~/Downloads/TokenPeek-*.zip</code></pre><button class="copy" data-copy="cmd-sha">复制</button></div>
+        <p>不一致就删掉重下；一致但仍解压失败，换用系统「归档实用工具」解压，不要用第三方解压软件。</p>
+
+        <h2>还是不行？</h2>
+        <p>提 Issue 时附上这些信息，能省一轮来回：</p>
+        <ul>
+          <li>macOS 版本（  →「关于本机」）和芯片类型</li>
+          <li>完整的报错截图</li>
+          <li><code>xattr -l "/Applications/TokenPeek.app"</code> 的输出</li>
+          <li><code>--self-test</code> 的输出</li>
+        </ul>
+
+        <details class="doc-en" lang="en">
+          <summary>English · Installation troubleshooting</summary>
+          <p>TokenPeek is ad-hoc signed and not notarized. macOS blocks the first launch once. This is not malware, and no data is uploaded.</p>
+
+          <h3 id="en-blocked">“Cannot verify the developer”</h3>
+          <ol>
+            <li>Double-click the app, then click <strong>Done</strong> in the warning.</li>
+            <li>Open <strong>System Settings → Privacy &amp; Security</strong>.</li>
+            <li>Click <strong>Open Anyway</strong> next to “TokenPeek was blocked”, then authenticate.</li>
+          </ol>
+          <p>macOS 14 and earlier: right-click (Control-click) the app → <strong>Open</strong> → <strong>Open</strong>.</p>
+          <pre><code>xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</code></pre>
+
+          <h3 id="en-damaged">“Damaged and should be moved to the Trash”</h3>
+          <p>This is usually a quarantine flag, not a broken file. Do not delete it. Keep the app in <code>/Applications</code>, then run:</p>
+          <pre><code>xattr -cr "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</code></pre>
+
+          <h3 id="en-nothing">No window or no menu bar icon</h3>
+          <ul>
+            <li>Check Activity Monitor for <code>DeepSeekCost</code> — the app may already be running.</li>
+            <li>If you use Hidden Bar, Bartender or BlankTop, expand the hidden section and hold <code>⌘</code> to drag the icon out.</li>
+            <li>Run <code>open -a TokenPeek</code> or quit and reopen the app.</li>
+          </ul>
+
+          <h3 id="en-rosetta">Intel Mac / unsupported architecture</h3>
+          <ul>
+            <li>TokenPeek ships Apple Silicon builds only (M1 / M2 / M3 / M4 and newer).</li>
+            <li>Download the file with <code>AppleSilicon</code> in its name.</li>
+            <li>Intel Macs are not supported; Intel builds were discontinued in 1.11.</li>
+          </ul>
+
+          <h3 id="en-managed">Managed Mac / MDM / security software</h3>
+          <p>Company-managed Macs may block unnotarized apps. Contact IT instead of disabling system security, or build from source with <code>./build.sh</code>.</p>
+
+          <h3 id="en-checksum">Incomplete download</h3>
+          <pre><code>shasum -a 256 ~/Downloads/TokenPeek-*.zip</code></pre>
+          <p>Compare it with the value on the Release page. If it differs, download again.</p>
+
+          <h3>Still stuck?</h3>
+          <p>Open an issue with your macOS version, chip, a screenshot of the error, and the output of <code>xattr -l "/Applications/TokenPeek.app"</code>.</p>
+        </details>
 
         <div class="doc-cta">
           <a class="btn btn-primary" href="index.html#download">回到下载页</a>
@@ -130,5 +272,33 @@ rm -rf "/Applications/TokenPeek.app"</code></pre>
       <p class="footer-note">免费 · MIT 开源 · 本地运行 · 不上传数据</p>
     </div>
   </footer>
+
+  <script>
+    document.querySelectorAll('.copy').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.getElementById(btn.dataset.copy);
+        if (!el) return;
+        var text = el.textContent;
+        var done = function () {
+          var old = btn.textContent;
+          btn.textContent = '已复制';
+          setTimeout(function () { btn.textContent = old; }, 1400);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+        } else {
+          fallback();
+        }
+        function fallback() {
+          var area = document.createElement('textarea');
+          area.value = text;
+          document.body.appendChild(area);
+          area.select();
+          try { document.execCommand('copy'); done(); } catch (e) {}
+          document.body.removeChild(area);
+        }
+      });
+    });
+  </script>
 </body>
 </html>

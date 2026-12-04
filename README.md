@@ -25,7 +25,7 @@ Usage, balance and cost for DeepSeek · OpenCode · Ollama · any custom source 
 curl -fsSL https://0xtack.github.io/TokenPeek/install.sh | sh
 ```
 
-Or grab the [`.dmg` / `.zip` from Releases](https://github.com/0xTack/TokenPeek/releases/latest). Builds are ad-hoc signed, not notarized — on first launch, **right-click the app → Open**.
+Or grab the [`.dmg` / `.zip` from Releases](https://github.com/0xTack/TokenPeek/releases/latest). Builds are ad-hoc signed, not notarized — on first launch: double-click the app, click **Done**, then open **System Settings → Privacy & Security → Open Anyway**.
 
 **Windows 11** — download the zip from Releases and unzip anywhere. SmartScreen: *More info → Run anyway*.
 
@@ -83,6 +83,14 @@ Source: [DeepSeek pricing docs](https://api-docs.deepseek.com/zh-cn/quick_start/
 ## macOS says the app is damaged
 
 It isn't. The build is signed ad-hoc because Apple notarization costs $99/year, and the download picked up a quarantine flag. Either use the one-line installer above (no quarantine), or:
+
+1. Double-click the app once, then click **Done** in the warning.
+2. Open **System Settings → Privacy & Security**.
+3. Click **Open Anyway** next to "TokenPeek was blocked", then authenticate.
+
+macOS 14 and earlier can still right-click the app → **Open**.
+
+The zip also includes a `README.html` with the same steps.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/TokenPeek.app

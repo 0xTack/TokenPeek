@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打不开TokenPeek？三步放行 · macOS</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ec;
+    --card: #fffdf8;
+    --ink: #1f1d1a;
+    --muted: #6b655c;
+    --faint: #9b9489;
+    --line: #e3ddd1;
+    --accent: #2f6f4e;
+    --accent-soft: #e8f0ea;
+    --warn: #b45309;
+    --warn-soft: #fdf3e3;
+    --code: #f1ece2;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171614;
+      --card: #201e1b;
+      --ink: #f2ede4;
+      --muted: #b4ada1;
+      --faint: #7d776d;
+      --line: #35322d;
+      --accent: #7ec49b;
+      --accent-soft: #24332b;
+      --warn: #e0a458;
+      --warn-soft: #33291c;
+      --code: #2a2723;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    padding: 48px 20px 64px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: 40px 44px 36px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 18px 48px rgba(0,0,0,.06);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+    color: var(--accent); background: var(--accent-soft);
+    padding: 6px 12px; border-radius: 999px;
+  }
+  h1 { margin: 18px 0 10px; font-size: 30px; line-height: 1.3; letter-spacing: -.01em; }
+  .lead { margin: 0 0 8px; color: var(--muted); font-size: 15.5px; }
+  .lead strong { color: var(--ink); }
+  .meta { margin: 18px 0 30px; padding: 14px 16px; border-radius: 12px; background: var(--bg); color: var(--muted); font-size: 13.5px; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  h2 { margin: 38px 0 10px; font-size: 19px; }
+  p { margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 0; list-style: none; counter-reset: step; }
+  ol li {
+    position: relative; counter-increment: step;
+    padding: 0 0 18px 44px; margin: 0;
+  }
+  ol li::before {
+    content: counter(step, decimal-leading-zero);
+    position: absolute; left: 0; top: 1px;
+    width: 28px; height: 28px; border-radius: 9px;
+    display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 12px; font-weight: 700;
+  }
+  ol li:last-child { padding-bottom: 0; }
+  ol b { font-weight: 600; }
+  .path {
+    display: inline-block; margin: 2px 0;
+    padding: 2px 8px; border-radius: 6px;
+    background: var(--code); font-size: 13.5px;
+  }
+  .callout {
+    margin: 22px 0 0; padding: 16px 18px;
+    border-radius: 12px; background: var(--warn-soft);
+    border: 1px solid color-mix(in srgb, var(--warn) 25%, transparent);
+    font-size: 14px; color: var(--ink);
+  }
+  .callout b { color: var(--warn); }
+  .callout p { margin: 4px 0 0; color: var(--muted); }
+  .code {
+    margin: 12px 0 0; padding: 14px 16px;
+    background: var(--code); border-radius: 10px;
+    font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-x: auto; white-space: pre;
+  }
+  .code-row { position: relative; margin-top: 8px; }
+  .code-row .copy {
+    position: absolute; right: 8px; top: 8px;
+    border: 1px solid var(--line); background: var(--card); color: var(--muted);
+    font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 7px; cursor: pointer;
+  }
+  .code-row .copy:hover { color: var(--ink); }
+  .once {
+    margin: 24px 0 0; padding: 14px 16px; border-radius: 12px;
+    background: var(--accent-soft); color: var(--ink); font-size: 14px;
+  }
+  .once b { color: var(--accent); }
+  details { margin-top: 34px; border-top: 1px solid var(--line); padding-top: 20px; }
+  summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 14px; }
+  details[open] summary { margin-bottom: 10px; }
+  details h3 { margin: 22px 0 6px; font-size: 15px; }
+  details .code { font-size: 12.5px; }
+  footer { margin-top: 26px; text-align: center; color: var(--faint); font-size: 12.5px; }
+  footer a { color: var(--muted); }
+  @media (max-width: 620px) {
+    body { padding: 20px 12px 40px; }
+    .card { padding: 28px 22px 26px; border-radius: 18px; }
+    h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <span class="badge">macOS 首次打开</span>
+    <h1>打不开TokenPeek？<br>先别移到废纸篓</h1>
+    <p class="lead">
+    这是<strong>免费开源软件</strong>，没有购买 Apple 公证。macOS 会在第一次打开时拦一次，
+    <strong>放行后就不会再提示</strong>。它不上传任何数据。
+    </p>
+    <div class="meta">
+      系统要求：macOS 14 Sonoma 及以上 · <b>只需操作一次</b><br>
+      如果已经点过「移到废纸篓」：先从废纸篓把 App 拖回「应用程序」，再按下面做。
+    </div>
+
+    <h2>三步放行（macOS 15 及以后）</h2>
+    <ol>
+      <li>
+        <b>双击 App</b>，弹出「无法打开」的提示后，点「完成」。<br>
+        不要反复双击，也不要删除。
+      </li>
+      <li>
+        打开 <span class="path">系统设置</span> → <span class="path">隐私与安全性</span>，
+        向下找到「安全性」。
+      </li>
+      <li>
+        看到「已阻止使用TokenPeek」后，点 <b>仍要打开</b>，输入开机密码或 Touch ID，
+        再点「打开」。App 就会启动。
+      </li>
+    </ol>
+
+    <div class="callout">
+      <b>macOS 14 及更早：</b>右键（或 Control 点按）App →「打开」→ 再点「打开」。
+      <p>macOS 15 起 Apple 移除了这个绕过方式，右键不会出现「打开」按钮，只能走上面的系统设置。</p>
+    </div>
+
+    <h2>提示「已损坏，应移到废纸篓」</h2>
+    <p>不是真的损坏，是下载隔离标记导致的。先别删，在「终端」里执行：</p>
+    <div class="code-row">
+      <pre class="code" id="fix">xattr -cr "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</pre>
+      <button class="copy" data-copy="fix">复制</button>
+    </div>
+
+    <h2>还是打不开？用终端移除隔离标记</h2>
+    <div class="code-row">
+      <pre class="code" id="strip">xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</pre>
+      <button class="copy" data-copy="strip">复制</button>
+    </div>
+
+    <p class="once">
+      <b>只需一次。</b>放行成功后，以后双击就能直接打开；升级到新版本后可能需要再放行一次。
+    </p>
+
+    <details lang="en">
+      <summary>English · Can't open the app?</summary>
+      <p><strong>This is not malware.</strong> TokenPeek is free and open source. It is not notarized by Apple,
+      so macOS blocks the first launch once. No data is uploaded.</p>
+      <h3>macOS 15 (Sequoia) and later</h3>
+      <ol>
+        <li>Double-click the app. When the warning appears, click <b>Done</b>.</li>
+        <li>Open <span class="path">System Settings</span> → <span class="path">Privacy &amp; Security</span>.</li>
+        <li>Find “TokenPeek was blocked”, click <b>Open Anyway</b>, then authenticate.</li>
+      </ol>
+      <h3>macOS 14 and earlier</h3>
+      <p>Right-click (or Control-click) the app → <b>Open</b> → <b>Open</b>.</p>
+      <h3>Terminal</h3>
+      <div class="code-row">
+        <pre class="code" id="strip-en">xattr -dr com.apple.quarantine "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</pre>
+        <button class="copy" data-copy="strip-en">Copy</button>
+      </div>
+      <p>“Damaged and should be moved to the Trash” is usually a quarantine flag, not a broken file:</p>
+      <div class="code-row">
+        <pre class="code" id="fix-en">xattr -cr "/Applications/TokenPeek.app"
+open "/Applications/TokenPeek.app"</pre>
+        <button class="copy" data-copy="fix-en">Copy</button>
+      </div>
+    </details>
+  </div>
+
+  <footer>
+    源码与更新：<a href="https://github.com/0xTack/TokenPeek">https://github.com/0xTack/TokenPeek</a> · 下载：<a href="https://github.com/0xTack/TokenPeek/releases/latest">Release</a><br>
+    仍打不开？请在 Release 页面提 Issue，附上 macOS 版本和报错截图。
+  </footer>
+</div>
+<script>
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var el = document.getElementById(btn.dataset.copy);
+      if (!el) return;
+      var text = el.textContent;
+      var done = function () {
+        var old = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(function () { btn.textContent = old; }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else {
+        fallback();
+      }
+      function fallback() {
+        var area = document.createElement('textarea');
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand('copy'); done(); } catch (e) {}
+        document.body.removeChild(area);
+      }
+    });
+  });
+</script>
+</body>
+</html>

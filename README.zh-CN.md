@@ -137,6 +137,14 @@ OpenAI 等其他厂商走「本地来源」：可以配置一条脚本命令，�
 
 如果提示「无法验证开发者」或「已损坏，应移到废纸篓」，**先不要删除 App**。
 
+macOS 15 及以后（Apple 已移除右键打开）：
+
+1. 双击 App，弹窗点「完成」
+2. 系统设置 → 隐私与安全性
+3. 找到「已阻止使用 TokenPeek」，点「仍要打开」，输入密码
+
+只有 macOS 14 及更早才能右键 App →「打开」。ZIP 里也带了同一份 `README.html`。
+
 详细步骤见 [macOS 打开说明](docs/macOS-打开说明.md)，在线版：
 
 <https://0xtack.github.io/TokenPeek/macos-open.html>
