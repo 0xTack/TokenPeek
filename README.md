@@ -13,7 +13,7 @@ Usage, balance and cost for DeepSeek · OpenCode · Ollama · any custom source 
 [![platform](https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2011-2f6f4e)](https://0xtack.github.io/TokenPeek/)
 [![license](https://img.shields.io/github/license/0xTack/TokenPeek?color=2f6f4e)](LICENSE)
 
-<img src="site/assets/screenshot-mac.png" width="720" alt="TokenPeek menu bar panel">
+<img src="site/assets/hero-light.png" width="960" alt="TokenPeek menu bar panel">
 
 </div>
 
