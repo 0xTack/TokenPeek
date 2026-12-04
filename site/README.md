@@ -13,6 +13,7 @@ site/
     icon.png
     screenshot-mac.png
   downloads/              当前版本的安装包
+  install.sh              一行命令安装脚本（curl 下载不带 quarantine，绕过 Gatekeeper 弹窗）
   tools/publish.mjs       发布脚本
   publish.sh              发布脚本入口
 ```
