@@ -157,6 +157,15 @@
       const notes = el('ul');
       entry.notes.forEach((note) => notes.appendChild(el('li', null, note)));
       item.appendChild(notes);
+      if (Array.isArray(entry.notesEn) && entry.notesEn.length) {
+        const more = el('details', 'tl-en');
+        more.lang = 'en';
+        more.appendChild(el('summary', null, 'English'));
+        const notesEn = el('ul');
+        entry.notesEn.forEach((note) => notesEn.appendChild(el('li', null, note)));
+        more.appendChild(notesEn);
+        item.appendChild(more);
+      }
       list.appendChild(item);
     });
   }

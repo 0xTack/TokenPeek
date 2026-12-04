@@ -12,6 +12,7 @@ site/
     releases.js           版本、下载文件、SHA-256、更新日志（发布脚本生成）
     icon.png
     screenshot-mac.png
+    screenshot-panel-hero.png   官网首屏用的面板图（干净背景，裁到缓存命中率）
   downloads/              当前版本的安装包
   install.sh              一行命令安装脚本（curl 下载不带 quarantine，绕过 Gatekeeper 弹窗）
   tools/publish.mjs       发布脚本
