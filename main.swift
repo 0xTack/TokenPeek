@@ -6548,7 +6548,7 @@ struct ContentView: View {
 
     private var totalSaved: Double {
         if isEverythingSource {
-            let bucket = everythingBucket(for: .all)
+            let bucket = everythingBucket(for: usage.selectedPeriod)
             return tier == .pro ? bucket.savedPro : bucket.savedFlash
         }
         return tier == .pro ? selectedUsage.all.savedPro : selectedUsage.all.savedFlash
