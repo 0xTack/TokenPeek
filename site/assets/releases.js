@@ -1,38 +1,45 @@
 window.DEEPSEEK_RELEASE = {
-  "version": "1.13",
-  "date": "2026-12-03",
+  "version": "1.14",
+  "date": "2026-12-04",
   "versions": {
-    "mac": "1.13"
+    "mac": "1.14"
   },
-  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.13/",
+  "base": "https://github.com/0xTack/TokenPeek/releases/download/v1.14/",
   "downloads": [
     {
       "id": "mac-arm64",
       "platform": "macOS",
       "name": "Apple Silicon",
       "arch": "arm64",
-      "version": "1.13",
+      "version": "1.14",
       "min": "macOS 14 Sonoma 或更高",
       "recommended": true,
       "files": [
         {
           "type": "dmg",
           "label": "下载 .dmg",
-          "file": "TokenPeek-1.13-AppleSilicon.dmg",
+          "file": "TokenPeek-1.14-AppleSilicon.dmg",
           "size": "6.1 MB",
-          "sha256": "2762d7881c4a16fe41f1f25629f482ada074bebf031df9c791d822e2e836c522"
+          "sha256": "a48320d13261f8755d1547a003feb6a2aeac0732b6dccd30b442c159cb6b4920"
         },
         {
           "type": "zip",
           "label": "下载 .zip",
-          "file": "TokenPeek-1.13-AppleSilicon.zip",
+          "file": "TokenPeek-1.14-AppleSilicon.zip",
           "size": "5.7 MB",
-          "sha256": "b887bb68099279f905632b1bdcdf35d7a1b7fd2bc489c083f9d6085b632a856f"
+          "sha256": "6267e127644df0a46de279282a076784474acd6c047d310d19ee20d1ea9523a5"
         }
       ]
     }
   ],
   "history": [
+    {
+      "version": "1.14",
+      "date": "2026-12-04",
+      "notes": [
+        "「已省」跟随所选区间变化：今日 / 近 7 天 / 本月 / 全部"
+      ]
+    },
     {
       "version": "1.13",
       "date": "2026-12-03",
